@@ -32,49 +32,11 @@ struct StripSettings: View {
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(LayoutPreset.allCases, id: \.self) { preset in
-                    let enabled = binding(\.presets, preset)
-                    Button { enabled.wrappedValue.toggle() } label: {
-                        VStack(spacing: 4) {
-                            let box = CGRect(x: 0, y: 0, width: 62, height: 37)
-                            ZStack(alignment: .topLeading) {
-                                ForEach(preset.tiles, id: \.self) { tile in
-                                    let rect = tile.frame(in: box, gap: 2)
-                                    RoundedRectangle(cornerRadius: 3).fill(enabled.wrappedValue ? Theme.tint : Theme.quiet.opacity(0.4))
-                                        .frame(width: rect.width, height: rect.height)
-                                        .offset(x: rect.minX, y: rect.minY)
-                                }
-                            }.frame(width: box.width, height: box.height, alignment: .topLeading)
-                            Text(preset.title).font(.system(size: 12, weight: .medium))
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 74)
-                        .background(enabled.wrappedValue ? Theme.tint.opacity(0.06) : .white, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(enabled.wrappedValue ? Theme.tint.opacity(0.55) : Theme.line))
-                        .overlay(alignment: .topTrailing) {
-                            if enabled.wrappedValue {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.tint).padding(6)
-                            }
-                        }.contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel(preset.title)
-                        .accessibilityAddTraits(enabled.wrappedValue ? .isSelected : [])
+                    presetButton(preset)
                 }
             }
             Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(tr("布局模板", "Templates")).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.quiet)
-                    ForEach(library.saved) { item in
-                        option(item.title, isOn: binding(\.templates, item.id))
-                    }
-                    if !library.groups.isEmpty {
-                        Text(tr("显示器组合", "Display groups")).font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.quiet).padding(.top, 6)
-                        ForEach(library.groups) { item in
-                            option(item.name, isOn: binding(\.groups, item.id))
-                        }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(204, CGFloat(24 + 32 * (library.saved.count + library.groups.count) + (library.groups.isEmpty ? 0 : 30))))
+            savedLayouts
             Divider()
             HStack {
                 Button(tr("全选", "Select all")) {
@@ -86,6 +48,58 @@ struct StripSettings: View {
             }
         }.padding(16).frame(width: 400).background(Theme.canvas).foregroundStyle(Theme.ink).tint(Theme.tint)
             .preferredColorScheme(.light)
+    }
+
+    private func presetButton(_ preset: LayoutPreset) -> some View {
+        let enabled = binding(\.presets, preset)
+        return Button { enabled.wrappedValue.toggle() } label: {
+            VStack(spacing: 4) {
+                let box = CGRect(x: 0, y: 0, width: 62, height: 37)
+                ZStack(alignment: .topLeading) {
+                    ForEach(preset.tiles, id: \.self) { tile in
+                        let rect = tile.frame(in: box, gap: 2)
+                        RoundedRectangle(cornerRadius: 3).fill(enabled.wrappedValue ? Theme.tint : Theme.quiet.opacity(0.4))
+                            .frame(width: rect.width, height: rect.height)
+                            .offset(x: rect.minX, y: rect.minY)
+                    }
+                }.frame(width: box.width, height: box.height, alignment: .topLeading)
+                Text(preset.title).font(.system(size: 12, weight: .medium))
+            }
+            .frame(maxWidth: .infinity, minHeight: 74)
+            .background(enabled.wrappedValue ? Theme.tint.opacity(0.06) : .white, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(enabled.wrappedValue ? Theme.tint.opacity(0.55) : Theme.line))
+            .overlay(alignment: .topTrailing) {
+                if enabled.wrappedValue {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.tint).padding(6)
+                }
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(preset.title)
+            .accessibilityAddTraits(enabled.wrappedValue ? .isSelected : [])
+    }
+
+    private var listHeight: CGFloat {
+        let rowCount = library.saved.count + library.groups.count
+        let headers = library.groups.isEmpty ? 24 : 54
+        return min(204, CGFloat(headers + 32 * rowCount))
+    }
+
+    private var savedLayouts: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(tr("布局模板", "Templates")).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.quiet)
+                ForEach(library.saved) { item in
+                    option(item.title, isOn: binding(\.templates, item.id))
+                }
+                if !library.groups.isEmpty {
+                    Text(tr("显示器组合", "Display groups")).font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.quiet).padding(.top, 6)
+                    ForEach(library.groups) { item in
+                        option(item.name, isOn: binding(\.groups, item.id))
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.scrollBounceBehavior(.basedOnSize)
+            .frame(height: listHeight)
     }
 
     private func option(_ name: String, isOn: Binding<Bool>) -> some View {
