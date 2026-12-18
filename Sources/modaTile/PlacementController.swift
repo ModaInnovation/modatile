@@ -64,6 +64,10 @@ final class PlacementController {
     var trigger: Trigger = .automatic
     var canUndo: Bool { !history.undo.isEmpty && !applying }
     var canRecall: Bool { !history.group.isEmpty && !applying }
+    var recallTitle: String {
+        let title = tr("回到这组", "Return to group")
+        return history.group.isEmpty ? title : title + "（" + String(history.group.count) + "）"
+    }
     var canContinue: Bool { history.continuation != nil && !applying }
     var needsMain: Bool { history.needsMain && canRecall }
 
@@ -512,21 +516,31 @@ final class PlacementController {
                 }
                 let result = try await windows.recall(history.group)
                 guard generation == current else { return }
-                switch result {
-                case .missingMain:
-                    history.needsMain = true
-                    feedback.show(tr("主窗不可用。选中组内窗口，再从菜单栏点「设为主窗」。",
-                                     "Main window unavailable. Select a group member and choose Set as main window."), on: nil)
-                case let .returned(skipped, focused):
-                    history.needsMain = false
-                    if !focused {
-                        feedback.show(tr("请点按主窗继续输入。", "Click the main window to continue typing."), on: nil)
-                    } else if skipped > 0 {
-                        feedback.show(tr("已跳过 \(skipped) 扇不可用的窗口。", "Skipped \(skipped) unavailable window(s)."), on: nil)
+                history.needsMain = false
+                var messages = [tr("已带回 \(result.returned) 扇窗口。", "Returned \(result.returned) window(s).")]
+                if result.offSpace > 0 {
+                    messages.append(tr("\(result.offSpace) 扇窗口已离开当前桌面。", "\(result.offSpace) window(s) left this desktop."))
+                }
+                if result.permission > 0 {
+                    messages.append(tr("\(result.permission) 扇窗口需要 App 访问权限。", "\(result.permission) window(s) need app access."))
+                }
+                if result.unavailable > 0 {
+                    messages.append(tr("\(result.unavailable) 扇窗口已关闭或不可用。", "\(result.unavailable) window(s) closed or unavailable."))
+                }
+                if !result.focused {
+                    messages.append(tr("请点按主窗继续输入。", "Click the main window to continue typing."))
+                }
+                feedback.show(messages.joined(separator: " "), on: nil)
+            } catch {
+                if current == generation {
+                    if (error as? WindowProblem) == .noGroup {
+                        history.needsMain = true
+                        feedback.show(tr("主窗不可用。选中组内窗口，再从菜单栏点「设为主窗」。",
+                                         "Main window unavailable. Select a group member and choose Set as main window."), on: nil)
+                    } else {
+                        report(error, app: app)
                     }
                 }
-            } catch {
-                if current == generation { report(error, app: app) }
             }
         }
     }

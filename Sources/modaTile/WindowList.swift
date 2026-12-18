@@ -75,7 +75,7 @@ extension WindowService {
             guard ref != main, element.attribute(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
                   let frame = element.frame, let index = visible.firstIndex(where: { $0.matches(ref, frame: frame) }),
                   (try? check(element)) != nil else { return nil }
-            return (index, Snapshot(window: ref, frame: frame))
+            return (index, Snapshot(window: ref, frame: frame, desktopID: visible[index].id))
         }
     }
 

@@ -9,6 +9,7 @@ import SwiftUI
     @Published private(set) var slot = 0
     @Published private(set) var cursor = 0
     @Published private(set) var assigned: [Int: Int] = [:]
+    @Published private(set) var notice: String?
     var preview: (() -> Void)?
     var identify: ((Display) -> Void)?
     var outline: ((CGRect?) -> Void)?
@@ -46,12 +47,14 @@ import SwiftUI
     func select(_ index: Int) {
         guard board.zones.indices.contains(index) else { return }
         slot = index
+        notice = nil
         if let selected = assigned[slot] { cursor = selected }
         preview?()
     }
 
     func clear() {
         assigned[slot] = nil
+        notice = nil
         preview?()
     }
 
@@ -67,6 +70,12 @@ import SwiftUI
             identify?(Display.containing(item.snapshot.frame, in: screens) ?? anchor)
             return
         }
+        let zone = board.zones[slot]
+        if item.minimum.width > zone.frame.width || item.minimum.height > zone.frame.height {
+            notice = tr("这扇窗口的最小尺寸超过当前区域。", "This window's minimum size exceeds the selected zone.")
+            return
+        }
+        notice = nil
         if let prior = assigned.first(where: { $0.value == index })?.key { assigned[prior] = assigned[slot] }
         assigned[slot] = index
         let count = board.zones.count
@@ -134,6 +143,9 @@ struct BoardView: View {
                     }.scrollBounceBehavior(.basedOnSize).onChange(of: picker.cursor) { proxy.scrollTo(picker.cursor) }
                 }
                 Divider()
+                if let notice = picker.notice {
+                    Text(notice).font(.callout).foregroundStyle(Theme.warning).frame(maxWidth: .infinity, alignment: .leading)
+                }
                 HStack {
                     let count = picker.assigned.count
                     VStack(alignment: .leading, spacing: 1) {

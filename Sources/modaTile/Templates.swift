@@ -304,9 +304,9 @@ struct Board: Identifiable, Sendable {
         problem = result.fits ? nil : tr("此屏幕放不下该布局。", "Layout too large for this display.")
     }
 
-    init(_ preset: LayoutPreset, on display: Display, gap: CGFloat) {
+    init(_ preset: LayoutPreset, on display: Display, gap: CGFloat, title: String? = nil) {
         let zones = preset.tiles.map { Zone(display: display, frame: $0.frame(in: display.workArea, gap: gap)) }
-        self.init(id: UUID(), title: preset.title, displays: [display], gap: gap, zones: zones, problem: nil)
+        self.init(id: UUID(), title: title ?? preset.title, displays: [display], gap: gap, zones: zones, problem: nil)
     }
 }
 

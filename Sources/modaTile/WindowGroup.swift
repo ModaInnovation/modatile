@@ -51,30 +51,43 @@ struct PlacementHistory {
     }
 }
 
-enum RecallResult {
-    case missingMain
-    case returned(skipped: Int, focused: Bool)
+struct RecallResult: Sendable {
+    let returned: Int
+    let offSpace: Int
+    let permission: Int
+    let unavailable: Int
+    let focused: Bool
+}
+
+private enum WindowAvailability {
+    case available, offSpace, permission, unavailable
 }
 
 extension WindowService {
     // 当前桌面必须仍有当时的窗口编号。位置取本次读取值，允许用户调整大小和移动。
-    private func available(_ member: Placement) -> Bool {
+    private func availability(_ member: Placement) -> WindowAvailability {
         let window = member.before.window
-        guard let id = member.desktopID, let app = NSRunningApplication(processIdentifier: window.pid),
-              !app.isTerminated, !app.isHidden, WindowAccess.current().permits(app.bundleIdentifier),
-              (try? check(window.element)) != nil, let frame = window.element.frame else { return false }
-        return DesktopWindow.current().contains { $0.id == id && $0.matches(window, frame: frame) }
+        guard let app = NSRunningApplication(processIdentifier: window.pid), !app.isTerminated else { return .unavailable }
+        guard WindowAccess.current().permits(app.bundleIdentifier) else { return .permission }
+        guard !app.isHidden, (try? check(window.element)) != nil, let frame = window.element.frame else { return .unavailable }
+        guard let id = member.desktopID,
+              DesktopWindow.current().contains(where: { $0.id == id && $0.matches(window, frame: frame) }) else {
+            return .offSpace
+        }
+        return .available
     }
 
     func recall(_ group: [Placement]) async throws -> RecallResult {
-        guard let main = group.first, available(main) else { return .missingMain }
+        guard let main = group.first, availability(main) == .available else {
+            throw WindowProblem.noGroup
+        }
         try Task.checkCancellation()
         let window = main.before.window
         let app = AXUIElementCreateApplication(window.pid)
         AXUIElementSetMessagingTimeout(app, 0.18)
         // 激活可能同时前置同一 App 的其他文档。先完成激活，再按组内顺序前置。
         if let running = NSRunningApplication(processIdentifier: window.pid), !running.isActive {
-            guard focus(window, in: app), available(main) else { return .missingMain }
+            guard focus(window, in: app), availability(main) == .available else { throw WindowProblem.noGroup }
             try Task.checkCancellation()
             AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
             for _ in 0..<5 {
@@ -82,16 +95,26 @@ extension WindowService {
                 try await Task.sleep(for: .milliseconds(20))
             }
         }
-        var skipped = 0
+        var returned = 1
+        var offSpace = 0
+        var permission = 0
+        var unavailable = 0
         for member in group.dropFirst().reversed() {
             try Task.checkCancellation()
-            guard available(member) else { skipped += 1; continue }
+            switch availability(member) {
+            case .offSpace: offSpace += 1; continue
+            case .permission: permission += 1; continue
+            case .unavailable: unavailable += 1; continue
+            case .available: break
+            }
             try Task.checkCancellation()
             if AXUIElementPerformAction(member.before.window.element, kAXRaiseAction as CFString) != .success {
-                skipped += 1
+                unavailable += 1
+            } else {
+                returned += 1
             }
         }
-        guard available(main) else { return .missingMain }
+        guard availability(main) == .available else { throw WindowProblem.noGroup }
         try Task.checkCancellation()
         let raised = focus(window, in: app)
         // 后台 App 也可能报告自己的焦点窗。等系统完成跨应用激活，再核对两端。
@@ -99,10 +122,12 @@ extension WindowService {
             try Task.checkCancellation()
             if raised, NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
                app.child(kAXFocusedWindowAttribute).map({ CFEqual($0, window.element) }) == true {
-                return .returned(skipped: skipped, focused: true)
+                return RecallResult(returned: returned, offSpace: offSpace, permission: permission,
+                                    unavailable: unavailable, focused: true)
             }
             if attempt < 5 { try await Task.sleep(for: .milliseconds(25)) }
         }
-        return .returned(skipped: skipped, focused: false)
+        return RecallResult(returned: returned, offSpace: offSpace, permission: permission,
+                            unavailable: unavailable, focused: false)
     }
 }

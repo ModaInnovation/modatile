@@ -117,7 +117,9 @@ actor WindowService {
         }
         try check(window)
         guard let frame = window.frame else { throw WindowProblem.unavailable }
-        return Snapshot(window: WindowRef(element: window), frame: frame)
+        var snapshot = Snapshot(window: WindowRef(element: window), frame: frame)
+        snapshot.desktopID = DesktopWindow.current().uniqueID(for: snapshot)
+        return snapshot
     }
 
     func underPointer(_ point: CGPoint, titleBarOnly: Bool = true) -> Snapshot? {

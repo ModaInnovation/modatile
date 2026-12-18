@@ -35,6 +35,14 @@ struct WindowGroupTests {
         #expect(history.group.isEmpty)
     }
 
+    @Test func recallStatusKeepsPartialResultsVisible() {
+        let result = RecallResult(returned: 2, offSpace: 1, permission: 1, unavailable: 0, focused: true)
+        #expect(result.returned == 2)
+        #expect(result.offSpace == 1)
+        #expect(result.permission == 1)
+        #expect(result.focused)
+    }
+
     @Test func skippedUndoKeepsGroupAndRetriesOnlyMissingDisplays() {
         var history = PlacementHistory()
         history.record([placement(1), placement(2)], as: .comparison)
@@ -115,6 +123,21 @@ struct WindowGroupTests {
         let board = Board(Template.development, on: screen, gap: 10)
         history.record([placed], as: .layout, continuing: board, zone: board.zones[0].frame)
         #expect(history.continuation == nil)
+    }
+
+    @Test @MainActor func candidateMinimumSizeBlocksOnlySelectedZone() throws {
+        let screen = display(1)
+        let main = Candidate(snapshot: placement(1).before, title: "Editor", minimum: .zero)
+        let reference = Candidate(snapshot: placement(2).before, title: "Reference", minimum: CGSize(width: 900, height: 180))
+        let list = WindowList(main: main, others: [reference])
+        let board = Board(LayoutPreset.halves, on: screen, gap: 10)
+        let picker = BoardPicker(boards: [board], list: list, anchor: screen, screens: [screen])
+        picker.assign(1)
+        #expect(picker.assigned == [0: 0])
+        #expect(picker.notice != nil)
+        picker.select(1)
+        picker.assign(1)
+        #expect(picker.assigned == [0: 0])
     }
 
     @Test @MainActor func legacyShortcutsAndClearedBinding() throws {

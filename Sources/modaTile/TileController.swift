@@ -224,7 +224,8 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         if placement.canContinue {
             add(tr("接着排…", "Continue arranging…"), "rectangle.grid.2x2", #selector(continueArranging))
         }
-        add(title(.recall), Action.recall.symbol, #selector(recallGroup), enabled: placement.canRecall)
+        let recallShortcut = shortcuts.bindings[.recall].map { "　" + $0.display } ?? ""
+        add(placement.recallTitle + recallShortcut, Action.recall.symbol, #selector(recallGroup), enabled: placement.canRecall)
         if placement.needsMain {
             add(tr("设为主窗", "Set as main window"), "macwindow", #selector(selectMain), enabled: menuApp != nil)
         }
