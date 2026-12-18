@@ -39,6 +39,7 @@ final class PlacementController {
         }
     }
 
+    let templates: Templates
     private let windows = WindowService()
     private let panel = Palette()
     private let feedback = Feedback()
@@ -59,7 +60,15 @@ final class PlacementController {
     var trigger: Trigger = .shift
     var canUndo: Bool { !history.isEmpty && !applying }
 
-    init() {
+    init(templates: Templates) {
+        self.templates = templates
+        panel.activeTemplate = { [weak self] in self?.templates.active ?? .development }
+        panel.onArrange = { [weak self] in self?.arrange() }
+        panel.onZone = { [weak self] zone in
+            guard let self, let target = self.keyboardTarget else { return }
+            self.placeZones([Assignment(snapshot: target, zone: zone)])
+        }
+        panel.onPickZone = { [weak self] point, model in self?.identifyWindow(at: point, model: model) }
         panel.onCompare = { [weak self] in self?.compare(tile: $0) }
         panel.onPick = { [weak self] point, picker in self?.identify(at: point, picker: picker) }
         panel.onCancel = { [weak self] in self?.cancel() }
@@ -134,6 +143,63 @@ final class PlacementController {
             } catch {
                 if current == generation { report(error, app: app) }
             }
+        }
+    }
+
+    private func arrange() {
+        guard let target = keyboardTarget, let display = panel.screenInfo, lookup == nil else { return }
+        let current = generation
+        panel.loading(true)
+        lookup = Task { [self] in
+            defer {
+                if current == generation { lookup = nil; panel.loading(false) }
+            }
+            do {
+                let screens = Display.current()
+                let list = try await windows.candidates(for: target, on: display, screens: screens)
+                guard generation == current else { return }
+                let ordered = [templates.active] + templates.saved.filter { $0.id != templates.selection }
+                let boards = ordered.map { Board($0, on: display, gap: gap) }
+                let picker = BoardPicker(boards: boards, list: list, anchor: display)
+                picker.confirm = { [weak self] in self?.placeZones($0) }
+                panel.showBoard(picker)
+            } catch {
+                if generation == current { report(error, on: display) }
+            }
+        }
+    }
+
+    private func identifyWindow(at point: CGPoint, model: BoardPicker) {
+        let current = generation
+        Task { [self] in
+            try? await Task.sleep(for: .milliseconds(50))
+            guard current == generation else { return }
+            let hit = await windows.underPointer(point, titleBarOnly: false)
+            guard current == generation else { return }
+            panel.showBoard(model)
+            if let hit, let index = model.candidates.firstIndex(where: { $0.snapshot.window == hit.window }) {
+                model.assign(index, identified: true)
+            } else { report(WindowProblem.unavailable) }
+        }
+    }
+
+    private func placeZones(_ entries: [Assignment], afterDrag: Bool = false) {
+        guard !applying, let first = entries.first else { return }
+        let target = keyboardTarget?.window
+        cancel()
+        let current = generation
+        applying = true
+        Task { [self] in
+            defer { applying = false }
+            if afterDrag { try? await Task.sleep(for: .milliseconds(45)) }
+            let screens = Display.current()
+            guard current == generation, entries.allSatisfy({ screens.contains($0.zone.display) }) else { return }
+            do {
+                let placed = try await windows.placeZones(entries, afterDrag: afterDrag)
+                history = placed
+                comparing = false
+                if current == generation, target == first.snapshot.window { _ = await windows.foreground(placed) }
+            } catch { report(error, on: first.zone.display) }
         }
     }
 
@@ -276,6 +342,10 @@ final class PlacementController {
     private func mouseUp(at point: CGPoint, flags: NSEvent.ModifierFlags) {
         guard let drag else { return }
         let screen = panel.screenInfo
+        if drag.engaged, !drag.cancelled, trigger.held(flags), let zone = panel.zone(at: point) {
+            placeZones([Assignment(snapshot: drag.original, zone: zone)], afterDrag: true)
+            return
+        }
         let tile = panel.tile(at: point)
         let pair = last?.tile.pair == tile ? last : nil
         cancel()

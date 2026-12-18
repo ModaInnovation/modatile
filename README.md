@@ -56,6 +56,12 @@ Choose from 13 positions across **Halves**, **Wide left**, **Wide right**, **Sta
 
 A blue dot suggests a complementary zone when the second window has fit that size. For unknown sizes, select a zone to try it. If an app's minimum size would close the gap, modaTile puts the second window back and offers a preview of an adjusted split. Confirm to resize both windows, or press Esc to cancel. If the windows need more width, try stacking them. ⌃⌥Z undoes a confirmed adjustment for both windows.
 
+### Custom layouts
+
+In **Settings → Custom**, select a zone to split it horizontally or vertically. Drag a divider or enter a percentage or a fixed size in points for either side. Swap the two sides or merge a whole branch. Changes are saved on this Mac. The Development template gives the left window 70% of the usable width and divides the remaining column 40% above and 60% below, after spacing.
+
+Drag to the active template in the panel to move one window. For several windows, press ⌃⌥T, then L, or click **Arrange windows**. Choose a zone, then a window. Use ← → for zones, ↑ ↓ and Space to assign a window, Delete to clear a zone, and [ or ] for templates. Return applies the preview. Esc cancels. Unassigned zones stay empty. If a window exceeds its zone, modaTile attempts to roll back the group. ⌃⌥Z restores the latest group, skipping windows you moved manually.
+
 ### Compare two windows
 
 Start in the window you want to type in. The picker lists eligible windows on the same display and desktop, including separate documents in one app. Hover over a row to outline the original window. For matching or missing titles, choose **Identify…** and click the original window. The blue preview is your main window and teal is the reference. Press Tab to return to single-window layouts or Esc to cancel.

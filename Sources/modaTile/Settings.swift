@@ -58,13 +58,14 @@ final class SettingsWindow: NSWindow {
 }
 
 enum SettingsPage: String, CaseIterable {
-    case general, keys, updates
+    case general, keys, updates, custom
 
     var title: String {
         switch self {
         case .general: tr("布局", "Layouts")
         case .keys: tr("快捷键", "Shortcuts")
         case .updates: tr("更新", "Updates")
+        case .custom: tr("自定义", "Custom")
         }
     }
 
@@ -73,6 +74,7 @@ enum SettingsPage: String, CaseIterable {
         case .general: "rectangle.split.2x1"
         case .keys: "keyboard"
         case .updates: "arrow.triangle.2.circlepath"
+        case .custom: "rectangle.3.group"
         }
     }
 }
@@ -92,6 +94,8 @@ private struct SettingsView: View {
                     case .general: GeneralSettings(app: app)
                     case .keys: KeySettings(keys: app.shortcuts)
                     case .updates: UpdatePreferences()
+                    case .custom:
+                        TemplateEditor(library: app.templates, area: app.editorArea, gap: CGFloat(app.gap))
                     }
                 }
                 .padding(.horizontal, 20).padding(.bottom, 18)
@@ -139,7 +143,7 @@ private struct SettingsToolbar: View {
                                 .lineLimit(1)
                         }
                         .foregroundStyle(current ? Theme.tint : Theme.quiet)
-                        .frame(width: 104, height: 32)
+                        .frame(width: 90, height: 32)
                         .background {
                             if current {
                                 Capsule().fill(.white)

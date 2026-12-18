@@ -112,11 +112,13 @@ extension WindowService {
     }
 
     func foreground(_ placements: [Placement]) -> Bool {
-        guard let main = placements.first, let other = placements.last else { return false }
+        guard let main = placements.first else { return false }
         let window = main.before.window
         let app = AXUIElementCreateApplication(window.pid)
         AXUIElementSetMessagingTimeout(app, 0.18)
-        AXUIElementPerformAction(other.before.window.element, kAXRaiseAction as CFString)
+        for other in placements.dropFirst().reversed() {
+            AXUIElementPerformAction(other.before.window.element, kAXRaiseAction as CFString)
+        }
         AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         if app.child(kAXFocusedWindowAttribute).map({ CFEqual($0, window.element) }) != true {
             AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)

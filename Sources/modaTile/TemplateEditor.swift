@@ -1,0 +1,151 @@
+import SwiftUI
+
+struct TemplateEditor: View {
+    @ObservedObject var library: Templates
+    let area: CGRect
+    let gap: CGFloat
+    @ViewState private var cell = ""
+    @ViewState private var divider = ""
+    @ViewState private var deleting = false
+
+    var body: some View {
+        let geometry = library.active.geometry(in: area, gap: gap)
+        VStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Picker(tr("当前模板", "Active template"), selection: $library.selection) {
+                    ForEach(library.saved) { item in Text(item.title).tag(item.id) }
+                }.labelsHidden().frame(width: 174)
+                IconAction(title: tr("新建模板", "New template"), symbol: "plus", action: { library.add(copy: false) })
+                IconAction(title: tr("复制模板", "Duplicate template"), symbol: "doc.on.doc", action: { library.add(copy: true) })
+                Spacer()
+                TextField(tr("开发工作台", "Development"), text: $library.active.name)
+                    .textFieldStyle(.roundedBorder).frame(width: 202).accessibilityLabel(tr("模板名称", "Template name"))
+                IconAction(title: tr("删除模板", "Delete template"), symbol: "trash", action: { deleting = true })
+                    .disabled(library.saved.count == 1)
+            }
+            canvas(geometry)
+            HStack(spacing: 10) {
+                Button(tr("左右分割", "Split left/right"), systemImage: "rectangle.split.2x1") { split(.columns, geometry) }
+                Button(tr("上下分割", "Split top/bottom"), systemImage: "rectangle.split.1x2") { split(.rows, geometry) }
+                Spacer()
+                Button(tr("交换", "Swap"), systemImage: "arrow.left.arrow.right") {
+                    library.active.swap(divider)
+                    selectFirst(in: divider)
+                }.disabled(geometry.dividers.isEmpty)
+                Button(tr("合并", "Merge"), systemImage: "rectangle") {
+                    let path = divider
+                    library.active.merge(path)
+                    select(path)
+                }.disabled(geometry.dividers.isEmpty)
+            }.buttonStyle(ActionStyle())
+            if let handle = geometry.dividers.first(where: { $0.id == divider }) {
+                Divider()
+                controls(handle)
+            }
+            if !geometry.fits {
+                Text(tr("分区超出了可用空间，请调整数值或间距。", "The zones exceed the available space. Adjust the size or spacing."))
+                    .font(.callout).foregroundStyle(Theme.warning)
+            }
+        }.padding(.horizontal, 6)
+        .onChange(of: library.selection, initial: true) { selectFirst(in: ""); divider = "" }
+        .alert(tr("删除当前模板？", "Delete this template?"), isPresented: $deleting) {
+            Button(tr("删除", "Delete"), role: .destructive) { library.delete() }
+            Button(tr("取消", "Cancel"), role: .cancel) {}
+        }
+    }
+
+    private func select(_ path: String) {
+        cell = path
+        divider = String(path.dropLast())
+    }
+
+    private func selectFirst(in path: String) {
+        var next = path
+        while library.active.cuts[next] != nil { next += "0" }
+        cell = next
+    }
+
+    private func split(_ axis: PartitionAxis, _ geometry: TemplateGeometry) {
+        guard geometry.cells.contains(where: { $0.id == cell }) else { return }
+        library.active.cuts[cell] = Partition(axis: axis)
+        select(cell + "0")
+    }
+
+    private func canvas(_ geometry: TemplateGeometry) -> some View {
+        GeometryReader { proxy in
+            let bounds = CGRect(origin: .zero, size: proxy.size).insetBy(dx: 6, dy: 6)
+            ZStack(alignment: .topLeading) {
+                Wallpaper().allowsHitTesting(false)
+                ForEach(Array(geometry.cells.enumerated()), id: \.element.id) { index, item in
+                    let rect = item.frame.projected(from: area, into: bounds).insetBy(dx: 2, dy: 2)
+                    let active = item.id == cell
+                    Button { select(item.id) } label: {
+                        VStack(spacing: 4) {
+                            if rect.height >= 25 && rect.width >= 22 {
+                                Text(String(index + 1)).font(.system(size: 16, weight: .semibold))
+                            }
+                            if rect.height > 55 && rect.width > 108 {
+                                Text("\(Int(item.frame.width)) × \(Int(item.frame.height))").font(.caption.monospacedDigit())
+                            }
+                        }
+                        .foregroundStyle(active ? Theme.tint : Theme.quiet)
+                        .frame(width: max(1, rect.width), height: max(1, rect.height))
+                        .background(.white.opacity(active ? 0.96 : 0.82), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? Theme.tint : .clear, lineWidth: 2))
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain).position(x: rect.midX, y: rect.midY)
+                }
+                ForEach(geometry.dividers) { handle in
+                    let rect = handle.line.projected(from: area, into: bounds)
+                    let vertical = handle.cut.axis == .columns
+                    Capsule().fill(divider == handle.id ? Theme.tint : Theme.ink.opacity(0.65))
+                        .frame(width: vertical ? 5 : min(34, rect.width), height: vertical ? min(34, rect.height) : 5)
+                        .frame(width: vertical ? 13 : rect.width, height: vertical ? rect.height : 13)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("editor"))
+                            .onChanged { event in
+                                divider = handle.id
+                                guard hypot(event.translation.width, event.translation.height) > 1 else { return }
+                                let axis = handle.cut.axis
+                                let position = axis.start(area) + (axis.coordinate(event.location) - axis.start(bounds))
+                                    * axis.length(area) / axis.length(bounds) - axis.start(handle.area) - gap / 2
+                                library.active.cuts[handle.id] = handle.cut.setting(min(max(1, position), handle.length - 1),
+                                    length: handle.length, unit: handle.cut.unit)
+                            })
+                        .position(x: rect.midX, y: rect.midY)
+                }
+            }.coordinateSpace(name: "editor")
+        }.frame(height: 282).clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func controls(_ handle: TemplateGeometry.Handle) -> some View {
+        let cut = handle.cut
+        let axis = cut.axis
+        let maximum = cut.unit == .percent ? 99 : max(1, Int(handle.length) - 1)
+        let value = Binding<Int>(get: { cut.value }, set: { newValue in
+            var updated = cut
+            updated.value = max(1, min(maximum, newValue))
+            library.active.cuts[handle.id] = updated
+        })
+        let unit = Binding<Partition.Unit>(get: { cut.unit }, set: { unit in
+            library.active.cuts[handle.id] = cut.setting(cut.position(in: handle.length), length: handle.length, unit: unit)
+        })
+        return HStack(spacing: 10) {
+            Picker(tr("分隔线", "Divider"), selection: $divider) {
+                ForEach(Array(library.active.geometry(in: area, gap: gap).dividers.enumerated()), id: \.element.id) { i, item in
+                    Text(tr("分隔线 \(i + 1)", "Divider \(i + 1)")).tag(item.id)
+                }
+            }.labelsHidden().frame(width: 110)
+            Picker(tr("尺寸", "Sizing"), selection: unit) {
+                Text(axis.leading + " %").tag(Partition.Unit.percent)
+                Text(axis.leading + tr("（点）", " (pt)")).tag(Partition.Unit.first)
+                Text(axis.trailing + tr("（点）", " (pt)")).tag(Partition.Unit.second)
+            }.labelsHidden().pickerStyle(.segmented)
+            TextField(tr("尺寸", "Size"), value: value, format: .number.grouping(.never))
+                .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 61)
+                .id(handle.id + cut.unit.rawValue)
+            Stepper(tr("调整分隔线", "Adjust divider"), value: value, in: 1...maximum).labelsHidden()
+            if cut.unit == .percent { Text("\(100 - cut.value)%").monospacedDigit().foregroundStyle(Theme.quiet).frame(width: 40) }
+        }
+    }
+}

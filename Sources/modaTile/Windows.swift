@@ -290,6 +290,46 @@ actor WindowService {
         }
     }
 
+    func placeZones(_ entries: [Assignment], afterDrag: Bool = false) throws -> [Placement] {
+        guard !entries.isEmpty, !afterDrag || entries.count == 1 else { throw WindowProblem.unavailable }
+        let desktop = DesktopWindow.current()
+        let ids = entries.map { desktop.uniqueID(for: $0.snapshot) }
+        if !afterDrag {
+            for (index, entry) in entries.enumerated() {
+                guard !entries.prefix(index).contains(where: { $0.snapshot.window == entry.snapshot.window }) else {
+                    throw WindowProblem.unavailable
+                }
+                try validate(entry.snapshot, id: ids[index])
+            }
+        }
+        var completed = [Placement]()
+        var writing: Snapshot?
+        do {
+            for (index, entry) in entries.enumerated() {
+                if afterDrag { try check(entry.snapshot.window.element) }
+                else { try validate(entry.snapshot, id: ids[index]) }
+                writing = entry.snapshot
+                var result = try move(entry.snapshot, to: entry.zone.frame, tile: .fill, display: entry.zone.display)
+                result.desktopID = ids[index]
+                completed.append(result)
+                writing = nil
+                guard entry.zone.frame.contains(result.after) else { throw WindowProblem.overlap }
+            }
+            for item in completed where item.before.window.element.frame != item.after { throw WindowProblem.changed }
+            return completed
+        } catch {
+            var failed = false
+            if let writing {
+                do { try restore(writing) } catch { failed = true }
+            }
+            for item in completed.reversed() {
+                do { try restore(item.before, ifUnchanged: item.after) } catch { failed = true }
+            }
+            if failed { throw WindowProblem.restore }
+            throw error
+        }
+    }
+
     func undo(_ placements: [Placement]) -> [WindowProblem] {
         var failures = [WindowProblem]()
         for placement in placements.reversed() {

@@ -5,7 +5,11 @@ import SwiftUI
 @MainActor
 final class TileController: NSObject, ObservableObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let shortcuts = Shortcuts()
-    private let placement = PlacementController()
+    let templates = Templates()
+    var editorArea: CGRect {
+        settings?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+    private lazy var placement = PlacementController(templates: templates)
     private var status: NSStatusItem?
     private var settings: SettingsWindow?
     private var menuApp: NSRunningApplication?

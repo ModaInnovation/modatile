@@ -1,0 +1,189 @@
+import SwiftUI
+
+@MainActor final class BoardPicker: ObservableObject {
+    let boards: [Board]
+    let candidates: [Candidate]
+    let anchor: Display
+    @Published private(set) var boardIndex = 0
+    @Published private(set) var slot = 0
+    @Published private(set) var cursor = 0
+    @Published private(set) var assigned: [Int: Int] = [:]
+    var preview: (() -> Void)?
+    var identify: ((Display) -> Void)?
+    var outline: ((CGRect?) -> Void)?
+    var confirm: (([Assignment]) -> Void)?
+    var back: (() -> Void)?
+
+    init(boards: [Board], list: WindowList, anchor: Display) {
+        self.boards = boards
+        self.anchor = anchor
+        candidates = [list.main] + list.others
+        reset()
+    }
+
+    var board: Board { boards[boardIndex] }
+    var assignments: [Assignment] {
+        assigned.sorted { $0.value < $1.value }.map { Assignment(snapshot: candidates[$0.value].snapshot, zone: board.zones[$0.key]) }
+    }
+
+    private func reset() {
+        assigned = board.zones.isEmpty ? [:] : [0: 0]
+        slot = board.zones.count > 1 ? 1 : 0
+        cursor = min(1, candidates.count - 1)
+        preview?()
+    }
+
+    func changeBoard(_ offset: Int) {
+        guard boards.count > 1 else { return }
+        boardIndex = (boardIndex + boards.count + offset) % boards.count
+        reset()
+    }
+
+    func select(_ index: Int) {
+        guard board.zones.indices.contains(index) else { return }
+        slot = index
+        if let selected = assigned[slot] { cursor = selected }
+        preview?()
+    }
+
+    func clear() {
+        assigned[slot] = nil
+        preview?()
+    }
+
+    func assign(_ index: Int, identified: Bool = false) {
+        guard candidates.indices.contains(index), !board.zones.isEmpty else { return }
+        let item = candidates[index]
+        if item.requiresClick && !identified {
+            identify?(Display.containing(item.snapshot.frame, in: board.displays) ?? anchor)
+            return
+        }
+        if let prior = assigned.first(where: { $0.value == index })?.key { assigned[prior] = assigned[slot] }
+        assigned[slot] = index
+        let count = board.zones.count
+        if let next = (1...count).map({ (slot + $0) % count }).first(where: { assigned[$0] == nil }) { slot = next }
+        cursor = candidates.indices.first(where: { !assigned.values.contains($0) }) ?? index
+        preview?()
+    }
+
+    func handle(_ code: UInt16) {
+        switch code {
+        case 48: back?()
+        case 123, 124:
+            let count = board.zones.count
+            if count > 0 { select((slot + count + (code == 123 ? -1 : 1)) % count) }
+        case 125, 126:
+            cursor = (cursor + candidates.count + (code == 125 ? 1 : -1)) % candidates.count
+            outline?(candidates[cursor].snapshot.frame)
+        case 49: assign(cursor)
+        case 51, 117: clear()
+        case 33, 30: changeBoard(code == 33 ? -1 : 1)
+        case 36, 76: if !assigned.isEmpty { confirm?(assignments) }
+        default: break
+        }
+    }
+}
+
+struct BoardView: View {
+    @ObservedObject var picker: BoardPicker
+    private let linked = Color(red: 0.04, green: 0.47, blue: 0.48)
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                IconAction(title: tr("返回布局", "Back"), symbol: "chevron.backward") { picker.back?() }
+                Spacer()
+                if picker.boards.count > 1 {
+                    IconAction(title: tr("上一组", "Previous"), symbol: "chevron.left.circle") { picker.changeBoard(-1) }
+                }
+                Text(picker.board.title).font(.headline).lineLimit(1)
+                if picker.boards.count > 1 {
+                    IconAction(title: tr("下一组", "Next"), symbol: "chevron.right.circle") { picker.changeBoard(1) }
+                }
+                Spacer()
+                IconAction(title: tr("清空当前区域", "Clear zone"), symbol: "minus.circle") { picker.clear() }
+                    .disabled(picker.assigned[picker.slot] == nil)
+            }
+            if let problem = picker.board.problem {
+                Text(problem).foregroundStyle(Theme.warning).frame(maxHeight: .infinity)
+            } else {
+                map.frame(height: 154)
+                Divider()
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(picker.candidates.indices, id: \.self) { index in
+                                row(index).id(index)
+                            }
+                        }
+                    }.scrollBounceBehavior(.basedOnSize).onChange(of: picker.cursor) { proxy.scrollTo(picker.cursor) }
+                }
+                Divider()
+                HStack {
+                    let count = picker.assigned.count
+                    Text(tr("已选 \(count)／\(picker.board.zones.count)", "\(count) of \(picker.board.zones.count) assigned"))
+                        .foregroundStyle(Theme.quiet).monospacedDigit()
+                    Spacer()
+                    Button(tr("应用布局", "Apply layout")) { picker.confirm?(picker.assignments) }
+                        .buttonStyle(ActionStyle(prominent: true)).disabled(count == 0)
+                }
+            }
+        }.padding(14).foregroundStyle(Theme.ink).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line)).preferredColorScheme(.light)
+    }
+
+    private var map: some View {
+        GeometryReader { proxy in
+            let source = picker.board.displays.reduce(CGRect.null) { $0.union($1.workArea) }
+            let scale = min(proxy.size.width / source.width, proxy.size.height / source.height)
+            let bounds = CGRect(x: (proxy.size.width - source.width * scale) / 2, y: (proxy.size.height - source.height * scale) / 2,
+                                width: source.width * scale, height: source.height * scale)
+            ForEach(picker.board.displays, id: \.id) { display in
+                let rect = display.workArea.projected(from: source, into: bounds)
+                RoundedRectangle(cornerRadius: 8).fill(Theme.well).frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+            }
+            ForEach(picker.board.zones.indices, id: \.self) { index in
+                let rect = picker.board.zones[index].frame.projected(from: source, into: bounds)
+                let active = index == picker.slot
+                let chosen = picker.assigned[index]
+                let color = active ? Theme.tint : chosen == nil ? Theme.quiet : linked
+                Button { picker.select(index) } label: {
+                    VStack(spacing: 2) {
+                        Text(String(index + 1)).font(.system(size: 13, weight: .semibold))
+                        if let chosen, rect.height > 46, rect.width > 50 {
+                            Text(verbatim: name(chosen)).font(.caption).lineLimit(1).truncationMode(.middle)
+                        }
+                    }.foregroundStyle(color).padding(3)
+                        .frame(width: max(1, rect.width - 3), height: max(1, rect.height - 3)).clipped()
+                        .background(chosen == nil && !active ? Color.white : color.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color.opacity(active ? 1 : 0.3), lineWidth: active ? 2 : 1))
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).position(x: rect.midX, y: rect.midY)
+            }
+        }
+    }
+
+    private func name(_ index: Int) -> String {
+        let candidate = picker.candidates[index]
+        let app = NSRunningApplication(processIdentifier: candidate.snapshot.window.pid)
+        return candidate.title.isEmpty ? app?.localizedName ?? tr("窗口", "Window") : candidate.title
+    }
+
+    private func row(_ index: Int) -> some View {
+        let candidate = picker.candidates[index]
+        let app = NSRunningApplication(processIdentifier: candidate.snapshot.window.pid)
+        let zone = picker.assigned.first(where: { $0.value == index })?.key
+        return Button { picker.assign(index) } label: {
+            HStack(spacing: 8) {
+                if let icon = app?.icon { Image(nsImage: icon).resizable().frame(width: 23, height: 23) }
+                Text(verbatim: name(index)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 2)
+                if let zone { Text(String(zone + 1)).bold().foregroundStyle(linked) }
+                else if candidate.requiresClick { Image(systemName: "cursorarrow.click").foregroundStyle(Theme.quiet) }
+            }.padding(.horizontal, 9).frame(height: 35)
+                .background(index == picker.cursor ? Theme.tint.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(name(index)).onHover { picker.outline?($0 ? candidate.snapshot.frame : nil) }
+    }
+}
