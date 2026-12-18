@@ -91,14 +91,14 @@ struct LayoutTests {
     @Test func testDragStrip() {
         for display in [primary, second] {
             for hasTemplate in [false, true] {
-                let strip = PaletteGeometry(width: hasTemplate ? 682 : 588, style: .drag, hasTemplate: hasTemplate)
+                let strip = PaletteGeometry(width: hasTemplate ? 682 : 588, style: .drag, boardCount: hasTemplate ? 1 : 0)
                 let frame = display.dragPanelFrame(size: strip.size)
                 #expect(display.visible.contains(frame))
                 #expect(frame.midX == display.visible.midX)
                 #expect(frame.maxY == display.visible.maxY - 12)
                 for (index, tiles) in strip.groups.enumerated() {
                     let group = strip.group(index)
-                    if hasTemplate { #expect(!group.intersects(strip.templateFrame)) }
+                    if hasTemplate { #expect(!group.intersects(strip.templateFrame(0))) }
                     for tile in tiles {
                         let rect = tile.frame(in: group, gap: 3)
                         #expect(strip.hit(CGPoint(x: rect.midX, y: rect.midY)) == tile)

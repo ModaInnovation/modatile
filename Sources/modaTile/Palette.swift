@@ -49,6 +49,11 @@ final class Feedback: FloatingPanel {
     }
 }
 
+struct ZoneIndex: Equatable {
+    let board: Int
+    let zone: Int
+}
+
 final class PaletteView: NSView {
     var selected: Tile? { didSet { needsDisplay = true } }
     var suggestion: Tile? { didSet { needsDisplay = true } }
@@ -58,23 +63,32 @@ final class PaletteView: NSView {
     override var isFlipped: Bool { true }
     var portrait = false
     var style: PaletteGeometry.Style = .keyboard
-    var board: Board?
-    var activeZone: Int? { didSet { needsDisplay = true } }
+    var contents = StripContents() { didSet { needsDisplay = true } }
+    var activeZone: ZoneIndex? { didSet { needsDisplay = true } }
     var selectZone: ((Zone) -> Void)?
-    var hoverZone: ((Int?) -> Void)?
+    var hoverZone: ((ZoneIndex?) -> Void)?
 
-    func zoneFrame(_ zone: Zone) -> CGRect {
-        let target = geometry.templateFrame
-        let projection = ZoneProjection(area: zone.display.workArea, gap: board?.gap ?? 0,
-                                        canvas: target, padding: 3, gutter: 2)
-        return projection.zone(zone.frame)
+    func projection(for index: Int) -> ZoneProjection {
+        contents.boards[index].projection(into: geometry.templateFrame(index), padding: 3, gutter: 2)
     }
 
-    func zone(at point: CGPoint) -> Int? {
-        board?.zones.firstIndex { zoneFrame($0).contains(point) }
+    func zone(at point: CGPoint) -> ZoneIndex? {
+        for (index, board) in contents.boards.enumerated() where geometry.templateFrame(index).contains(point) {
+            let projection = projection(for: index)
+            if let item = board.zones.firstIndex(where: { projection.zone($0.frame).contains(point) }) {
+                return ZoneIndex(board: index, zone: item)
+            }
+        }
+        return nil
     }
+
+    func target(_ index: ZoneIndex) -> Zone {
+        contents.boards[index.board].zones[index.zone]
+    }
+
     var geometry: PaletteGeometry {
-        PaletteGeometry(width: bounds.width, portrait: portrait, style: style, hasTemplate: board != nil)
+        PaletteGeometry(width: bounds.width, portrait: portrait, style: style,
+                        presets: contents.presets, boardCount: contents.boards.count)
     }
 
     override func updateTrackingAreas() {
@@ -94,7 +108,11 @@ final class PaletteView: NSView {
     }
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if let index = zone(at: point), let board { selectZone?(board.zones[index]) }
+        if let index = zone(at: point) {
+            hoverZone?(index)
+            selectZone?(target(index))
+            return
+        }
         if let tile = geometry.hit(point) { choose?(tile) }
     }
     override func mouseExited(with event: NSEvent) { hover?(nil) }
@@ -106,15 +124,16 @@ final class PaletteView: NSView {
         shell.fill()
         NSColor.black.withAlphaComponent(0.1).setStroke()
         shell.stroke()
-        if let board {
+        for (boardIndex, board) in contents.boards.enumerated() {
+            let projection = projection(for: boardIndex)
             for (index, zone) in board.zones.enumerated() {
-                let frame = zoneFrame(zone)
-                (index == activeZone ? accent : accent.withAlphaComponent(0.23)).setFill()
+                let frame = projection.zone(zone.frame)
+                (ZoneIndex(board: boardIndex, zone: index) == activeZone ? accent : accent.withAlphaComponent(0.23)).setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4).fill()
             }
             if style == .drag {
-                drawTitle(board.title, below: geometry.templateFrame, active: activeZone != nil)
-            } else {
+                drawTitle(board.title, below: geometry.templateFrame(boardIndex), active: activeZone?.board == boardIndex)
+            } else if style == .keyboard {
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.lineBreakMode = .byTruncatingTail
                 (board.title as NSString).draw(in: CGRect(x: 178, y: 130, width: max(0, bounds.width - 190), height: 19),
@@ -165,7 +184,7 @@ final class Palette: FloatingPanel {
     private let arrange = NSButton()
     private var boardPicker: BoardPicker?
     private var previews: [FloatingPanel] = []
-    var quickLayout: ((Display) -> Board?)?
+    var contentsFor: ((Display, Bool) -> StripContents)?
     var onArrange: (() -> Void)?
     var onZone: ((Zone) -> Void)?
     var onPickZone: ((CGPoint, BoardPicker) -> Void)?
@@ -239,7 +258,10 @@ final class Palette: FloatingPanel {
         view.needsDisplay = true
     }
 
-    func present(on display: Display, near point: CGPoint, dragging: Bool, gap: CGFloat, suggestion: Tile?) {
+    @discardableResult
+    func present(on display: Display, near point: CGPoint, dragging: Bool, gap: CGFloat, suggestion: Tile?) -> Bool {
+        let contents = contentsFor?(display, dragging) ?? StripContents()
+        guard contents.count > 0 else { dismiss(); return false }
         screenInfo = display
         self.dragging = dragging
         self.gap = gap
@@ -250,13 +272,14 @@ final class Palette: FloatingPanel {
         sourceOutline.orderOut(nil)
         contentView = view
         view.portrait = display.visible.height > display.visible.width
-        view.board = quickLayout?(display)
+        view.contents = contents
         view.style = dragging ? .drag : .keyboard
-        let width: CGFloat = dragging && view.board != nil ? 682 : 588
-        var size = PaletteGeometry(width: min(width, display.visible.width - 12), style: view.style).size
+        let maxWidth = display.visible.width - 12
+        var size = contents.geometry(style: view.style, maxWidth: maxWidth, portrait: view.portrait).size
         view.activeZone = nil
-        if !dragging && view.board != nil { size.height += 79 }
-        if !dragging { size.height += 34 }
+        if !dragging {
+            size = CGSize(width: min(588, maxWidth), height: contents.boards.isEmpty ? 140 : 219)
+        }
         let frame = dragging ? display.dragPanelFrame(size: size) : display.panelFrame(near: point, size: size)
         setFrame(frame, display: true)
         compare.isHidden = dragging
@@ -273,6 +296,7 @@ final class Palette: FloatingPanel {
             makeKeyAndOrderFront(nil)
             highlight(suggestion ?? (view.portrait ? .top : .left))
         }
+        return true
     }
 
     @objc private func beginComparison() {
@@ -455,17 +479,18 @@ final class Palette: FloatingPanel {
         else { highlight(tile(at: point)) }
     }
 
-    private func zoneIndex(at point: CGPoint) -> Int? {
+    private func zoneIndex(at point: CGPoint) -> ZoneIndex? {
         view.zone(at: view.convert(convertPoint(fromScreen: point), from: nil))
     }
 
     func zone(at point: CGPoint) -> Zone? {
         guard let index = zoneIndex(at: point) else { return nil }
-        return view.board?.zones[index]
+        return view.target(index)
     }
 
-    private func highlightZone(_ index: Int) {
-        guard index != view.activeZone, let zone = view.board?.zones[index] else { return }
+    private func highlightZone(_ index: ZoneIndex) {
+        guard index != view.activeZone else { return }
+        let zone = view.target(index)
         view.activeZone = index
         view.selected = nil
         outline.setFrame(zone.display.flipped(zone.frame), display: false)
@@ -504,7 +529,7 @@ final class Palette: FloatingPanel {
         case 126: highlight(selected.neighbor(.up, portrait: view.portrait))
         case 36, 76, 49:
             if let tile = view.selected { onSelect?(tile) }
-            else if let index = view.activeZone, let board = view.board { onZone?(board.zones[index]) }
+            else if let index = view.activeZone { onZone?(view.target(index)) }
         default: super.keyDown(with: event)
         }
     }

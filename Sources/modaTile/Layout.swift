@@ -1,13 +1,27 @@
 import AppKit
 
+enum LayoutPreset: String, CaseIterable, Codable, Sendable {
+    case halves, wideLeft, wideRight, stack, quarters, fill
+
+    var tiles: [Tile] {
+        switch self {
+        case .halves: [.left, .right]
+        case .wideLeft: [.wideLeft, .narrowRight]
+        case .wideRight: [.narrowLeft, .wideRight]
+        case .stack: [.top, .bottom]
+        case .quarters: [.topLeft, .topRight, .bottomLeft, .bottomRight]
+        case .fill: [.fill]
+        }
+    }
+
+    var title: String { tiles[0].groupName }
+}
+
 enum Tile: Int, CaseIterable {
     case left, right, wideLeft, narrowRight, narrowLeft, wideRight
     case top, bottom, topLeft, topRight, bottomLeft, bottomRight, fill
 
-    static let groups: [[Tile]] = [
-        [.left, .right], [.wideLeft, .narrowRight], [.narrowLeft, .wideRight],
-        [.top, .bottom], [.topLeft, .topRight, .bottomLeft, .bottomRight], [.fill],
-    ]
+    static let groups = LayoutPreset.allCases.map(\.tiles)
     var groupName: String {
         switch self {
         case .left, .right: tr("左右", "Halves")
@@ -174,9 +188,10 @@ struct PaletteGeometry {
     let width: CGFloat
     var portrait = false
     var style: Style = .keyboard
-    var hasTemplate = false
+    var presets = LayoutPreset.allCases
+    var boardCount = 0
     var groups: [[Tile]] {
-        var groups = Tile.groups
+        var groups = presets.map(\.tiles)
         if portrait, let index = groups.firstIndex(where: { $0.contains(.top) }) {
             groups.insert(groups.remove(at: index), at: 0)
         }
@@ -185,23 +200,36 @@ struct PaletteGeometry {
     var size: CGSize {
         switch style {
         case .keyboard: CGSize(width: width, height: 106)
-        case .drag: CGSize(width: width, height: 96)
-        case .demo: CGSize(width: width, height: 48)
+        case .drag: CGSize(width: width, height: 96 + CGFloat(rows - 1) * 80)
+        case .demo: CGSize(width: width, height: 48 + CGFloat(rows - 1) * 40)
         }
     }
 
-    var templateFrame: CGRect {
-        if style == .drag { return group(Tile.groups.count) }
+    func templateFrame(_ index: Int) -> CGRect {
+        if style != .keyboard { return group(presets.count + index) }
         return CGRect(x: 18, y: 105, width: 146, height: 68)
     }
 
+    var itemCount: Int { presets.count + (style == .keyboard ? 0 : boardCount) }
+
+    private var columns: Int {
+        if style == .keyboard { return max(1, itemCount) }
+        let minimum: CGFloat = style == .demo ? 44 : 76
+        return max(1, min(itemCount, Int((width - 24) / minimum)))
+    }
+
+    var rows: Int { max(1, (itemCount + columns - 1) / columns) }
+
     func group(_ index: Int) -> CGRect {
-        let count = Tile.groups.count + (style == .drag && hasTemplate ? 1 : 0)
         let margin: CGFloat = style == .demo ? 6 : 12
         let spacing: CGFloat = style == .demo ? 3 : 8
-        let step = (width - margin * 2) / CGFloat(count)
+        let step = (width - margin * 2) / CGFloat(columns)
         let height: CGFloat = style == .keyboard ? 60 : style == .drag ? 54 : 36
-        return CGRect(x: margin + CGFloat(index) * step + spacing / 2, y: margin,
+        let row = index / columns
+        let entries = min(columns, itemCount - row * columns)
+        let start = (width - CGFloat(entries) * step) / 2
+        let y = margin + CGFloat(row) * (style == .demo ? 40 : 80)
+        return CGRect(x: start + CGFloat(index % columns) * step + spacing / 2, y: y,
                       width: step - spacing, height: height).integral
     }
     func hit(_ point: CGPoint) -> Tile? {

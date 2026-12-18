@@ -64,7 +64,9 @@ A blue dot suggests a complementary zone when the second window has fit that siz
 
 In **Settings → Custom**, select a zone to split it horizontally or vertically. Drag a divider or enter a percentage or a fixed size in points for either side. Swap the two sides or merge a whole branch. Changes are saved on this Mac. The Development template gives the left window 70% of the usable width and divides the remaining column 40% above and 60% below, after spacing.
 
-Drag to the active template in the panel to move one window. For several windows, press ⌃⌥T, then L, or click **Arrange windows**. Choose a zone, then a window. Use ← → for zones, ↑ ↓ and Space to assign a window, Delete to clear a zone, and [ or ] for templates. Return applies the preview. Esc cancels. Unassigned zones stay empty. If a window exceeds its zone, modaTile attempts to roll back the group. ⌃⌥Z restores the latest group, skipping windows you moved manually.
+In **Settings → Layouts → Choose layouts…**, select the presets, saved templates and display groups you want in the top strip. Each group shows its zones on the current display when its screens are connected. Changes are saved automatically. **Clear** hides the strip, and **Restore defaults** brings back the presets and the current layout. ⌃⌥T still opens the full panel.
+
+Drag a window to a zone in the top strip to place it. For several windows, press ⌃⌥T, then L, or click **Arrange windows**. Choose a zone, then a window. Use ← → for zones, ↑ ↓ and Space to assign a window, Delete to clear a zone, and [ or ] for templates. Return applies the preview. Esc cancels. Unassigned zones stay empty. If a window exceeds its zone, modaTile attempts to roll back the group. ⌃⌥Z restores the latest group, skipping windows you moved manually.
 
 ### Display groups
 

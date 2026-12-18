@@ -34,6 +34,7 @@ final class PlacementController {
         var checking = false
         var cancelled = false
         var engaged = false
+        var display: Display?
         var startedUnderPanel = false
 
         init(start: CGPoint, original: Snapshot) {
@@ -65,9 +66,14 @@ final class PlacementController {
 
     init(templates: Templates) {
         self.templates = templates
-        panel.quickLayout = { [weak self] screen in
-            guard let self else { return nil }
-            return templates.quickLayout(on: screen, screens: Display.current(), gap: gap)
+        panel.contentsFor = { [weak self] screen, dragging in
+            guard let self else { return StripContents() }
+            let screens = Display.current()
+            if dragging {
+                return templates.strip(on: screen, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
+            }
+            let quick = templates.quickLayout(on: screen, screens: screens, gap: gap)
+            return StripContents(boards: [quick].compactMap { $0 })
         }
         panel.onArrange = { [weak self] in self?.arrange() }
         panel.onZone = { [weak self] zone in
@@ -309,7 +315,8 @@ final class PlacementController {
         guard !drag.checking else { return }
         let screens = Display.current()
         guard let screen = screens.first(where: { $0.frame.contains(point) }) else { return }
-        if drag.engaged && panel.screenInfo == screen {
+        if drag.engaged && drag.display == screen {
+            guard panel.isVisible else { return }
             if drag.startedUnderPanel && panel.frame.contains(point) { return }
             drag.startedUnderPanel = false
             panel.track(point)
@@ -336,7 +343,11 @@ final class PlacementController {
             guard self.drag === drag, !drag.cancelled, trigger.held(NSEvent.modifierFlags),
                   NSEvent.pressedMouseButtons & 1 != 0, screen.frame.contains(NSEvent.mouseLocation) else { return }
             drag.engaged = true
-            panel.present(on: screen, near: point, dragging: true, gap: gap, suggestion: suggestion)
+            drag.display = screen
+            guard panel.present(on: screen, near: point, dragging: true, gap: gap, suggestion: suggestion) else {
+                drag.startedUnderPanel = false
+                return
+            }
             // 起拖点本身位于布局条下方时，先离开再进入，避免普通移窗误吸附。
             let start = CGPoint(x: drag.start.x, y: screen.primaryTop - drag.start.y)
             drag.startedUnderPanel = trigger == .automatic && panel.frame.contains(start) && panel.frame.contains(NSEvent.mouseLocation)

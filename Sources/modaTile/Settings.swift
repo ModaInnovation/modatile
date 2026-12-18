@@ -73,7 +73,7 @@ private struct SettingsView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     switch app.page {
-                    case .general: GeneralSettings(app: app)
+                    case .general: GeneralSettings(app: app, library: app.templates)
                     case .keys: KeySettings(keys: app.shortcuts)
                     case .updates: UpdatePreferences()
                     case .custom:
@@ -154,27 +154,22 @@ private struct SettingsToolbar: View {
 
 private struct GeneralSettings: View {
     @ObservedObject var app: TileController
-    @ViewState private var tile: Tile = .wideLeft
-    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @ObservedObject var library: Templates
+    @ViewState private var choosing = false
+
+    private var screen: Display? {
+        app.screens.first { $0.visible == app.editorArea } ?? app.screens.first
+    }
 
     var body: some View {
         VStack(spacing: 14) {
-            ZStack(alignment: .top) {
-                Wallpaper()
-                GeometryReader { geo in
-                    let area = CGRect(x: 28, y: 72, width: geo.size.width - 56, height: geo.size.height - 92)
-                    let frame = tile.frame(in: area, gap: CGFloat(app.gap) / 3)
-                    MiniWindow(title: tile.name).frame(width: frame.width, height: frame.height)
-                        .position(x: frame.midX, y: frame.midY)
-                        .animation(reducedMotion ? nil : .easeOut(duration: 0.15), value: tile)
-                }
-                DemoPalette(tile: $tile).id(AppLocale.shared.language)
-                    .frame(width: 354, height: 48)
-                    .shadow(color: .black.opacity(0.16), radius: 7, y: 2).padding(.top, 12)
+            if let screen {
+                let strip = library.strip(on: screen, screens: app.screens, gap: CGFloat(app.gap),
+                                          separateSpaces: NSScreen.screensHaveSeparateSpaces)
+                StripDemo(contents: strip, gap: CGFloat(app.gap), portrait: screen.visible.height > screen.visible.width)
+                    .id(AppLocale.shared.language)
+                Instructions(keys: app.shortcuts, trigger: strip.count == 0 ? .off : app.trigger)
             }
-            .frame(height: 350).clipShape(RoundedRectangle(cornerRadius: 15))
-            .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Theme.line))
-            Instructions(keys: app.shortcuts, trigger: app.trigger)
             VStack(spacing: 0) {
                 SettingRow(tr("窗口控制权限", "Window access"), "hand.raised", value: app.access.title) {
                     if app.access == .full {
@@ -194,6 +189,14 @@ private struct GeneralSettings: View {
                     Picker("", selection: $app.trigger) {
                         ForEach(Trigger.allCases, id: \.self) { value in Text(value.label).tag(value) }
                     }.labelsHidden().frame(width: 166)
+                    Button(tr("选择布局…", "Choose layouts…")) { choosing = true }
+                        .buttonStyle(ActionStyle())
+                        .popover(isPresented: $choosing, arrowEdge: .trailing) {
+                            if let screen {
+                                StripSettings(library: library, screen: screen, screens: app.screens,
+                                              gap: CGFloat(app.gap), presented: $choosing)
+                            }
+                        }
                 }
                 Divider()
                 SettingRow(tr("窗口间距", "Window spacing"), "rectangle.split.2x1", value: tr("\(app.gap) 点", "\(app.gap) pt")) {
@@ -249,16 +252,94 @@ private struct MiniWindow: View {
     }
 }
 
+private struct StripDemo: View {
+    let contents: StripContents
+    let gap: CGFloat
+    let portrait: Bool
+    @ViewState private var tile: Tile? = .wideLeft
+    @ViewState private var zone: ZoneIndex?
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+
+    private var selectedZone: ZoneIndex? {
+        if let zone, contents.boards.indices.contains(zone.board),
+           contents.boards[zone.board].zones.indices.contains(zone.zone) { return zone }
+        if contents.presets.isEmpty && !contents.boards.isEmpty { return ZoneIndex(board: 0, zone: 0) }
+        return nil
+    }
+
+    private var selectedTile: Tile? {
+        if selectedZone != nil { return nil }
+        if let tile, contents.presets.contains(where: { $0.tiles.contains(tile) }) { return tile }
+        return contents.presets.first?.tiles.first
+    }
+
+    var body: some View {
+        let geometry = contents.geometry(style: .demo, maxWidth: 560, portrait: portrait)
+        if contents.count > 0 {
+            ZStack(alignment: .top) {
+                Wallpaper()
+                GeometryReader { geo in
+                    let y = 24 + geometry.size.height
+                    let area = CGRect(x: 28, y: y, width: geo.size.width - 56, height: geo.size.height - y - 20)
+                    if let tile = selectedTile {
+                        mini(tile.name, frame: tile.frame(in: area, gap: gap / 3))
+                    } else if let selectedZone {
+                        let board = contents.boards[selectedZone.board]
+                        let item = board.zones[selectedZone.zone]
+                        let projection = board.projection(into: area, padding: gap / 3, gutter: gap / 3)
+                        mini(board.title, frame: projection.zone(item.frame))
+                    }
+                }
+                DemoPalette(contents: contents, portrait: portrait, tile: selectedTile, zone: selectedZone) { next, index in
+                    tile = next
+                    zone = index
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .shadow(color: .black.opacity(0.16), radius: 7, y: 2).padding(.top, 12)
+            }
+            .frame(height: 302 + geometry.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Theme.line))
+        } else {
+            Wallpaper()
+                .frame(height: 350)
+                .overlay {
+                    Text(tr("当前屏幕无可用布局，请点「选择布局…」。", "No layouts for this display. Click Choose layouts…"))
+                        .font(.callout.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.regularMaterial, in: Capsule())
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 15))
+        }
+    }
+
+    private func mini(_ name: String, frame: CGRect) -> some View {
+        MiniWindow(title: name).frame(width: frame.width, height: frame.height)
+            .position(x: frame.midX, y: frame.midY)
+            .animation(reducedMotion ? nil : .easeOut(duration: 0.15), value: frame)
+    }
+}
+
 private struct DemoPalette: NSViewRepresentable {
-    @Binding var tile: Tile
+    let contents: StripContents
+    let portrait: Bool
+    let tile: Tile?
+    let zone: ZoneIndex?
+    let select: (Tile?, ZoneIndex?) -> Void
+
     func makeNSView(context: Context) -> PaletteView {
         let view = PaletteView()
         view.style = .demo
-        view.choose = { tile = $0 }
-        view.hover = { if let value = $0 { tile = value } }
+        view.choose = { select($0, nil) }
+        view.hover = { if let value = $0 { select(value, nil) } }
+        view.hoverZone = { if let value = $0 { select(nil, value) } }
         return view
     }
-    func updateNSView(_ view: PaletteView, context: Context) { view.selected = tile }
+    func updateNSView(_ view: PaletteView, context: Context) {
+        view.portrait = portrait
+        view.contents = contents
+        view.selected = tile
+        view.activeZone = zone
+    }
 }
 
 private struct Instructions: View {

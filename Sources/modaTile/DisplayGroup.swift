@@ -1,6 +1,28 @@
 import AppKit
 
 extension Templates {
+    func defaultStrip(on screen: Display, screens: [Display], gap: CGFloat, separateSpaces: Bool) -> StripSelection {
+        for group in groups {
+            if group.stripBoard(on: screen, screens: screens, templates: saved, gap: gap, separateSpaces: separateSpaces) != nil {
+                return StripSelection(groups: [group.id])
+            }
+        }
+        return StripSelection(templates: [active.id])
+    }
+
+    func strip(on screen: Display, screens: [Display], gap: CGFloat, separateSpaces: Bool) -> StripContents {
+        let selection = stripSelection ?? defaultStrip(on: screen, screens: screens, gap: gap, separateSpaces: separateSpaces)
+        let presets = LayoutPreset.allCases.filter(selection.presets.contains)
+        var boards = saved.filter { selection.templates.contains($0.id) }
+            .map { Board($0, on: screen, gap: gap) }.filter { $0.problem == nil }
+        for group in groups where selection.groups.contains(group.id) {
+            if let board = group.stripBoard(on: screen, screens: screens, templates: saved, gap: gap, separateSpaces: separateSpaces) {
+                boards.append(board)
+            }
+        }
+        return StripContents(presets: presets, boards: boards)
+    }
+
     func quickLayout(on screen: Display, screens: [Display], gap: CGFloat) -> Board? {
         for group in groups {
             let matches = group.matched(to: screens)
@@ -92,6 +114,13 @@ struct DisplayGroup: Codable, Equatable, Identifiable, Sendable {
             }
         }
         return matches
+    }
+
+    fileprivate func stripBoard(on display: Display, screens: [Display], templates: [Template], gap: CGFloat,
+                                separateSpaces: Bool) -> Board? {
+        var layout = board(screens: screens, templates: templates, gap: gap, separateSpaces: separateSpaces)
+        layout.zones = layout.zones.filter { $0.screens.contains(display) }
+        return layout.zones.isEmpty ? nil : layout
     }
 
     func board(screens: [Display], templates: [Template], gap: CGFloat, separateSpaces: Bool) -> Board {

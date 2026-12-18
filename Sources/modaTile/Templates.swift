@@ -183,8 +183,33 @@ struct DisplayDiagram {
     }
 }
 
+struct StripSelection: Codable, Equatable {
+    var presets = Set(LayoutPreset.allCases)
+    var templates = Set<UUID>()
+    var groups = Set<UUID>()
+}
+
+struct StripContents {
+    var presets = LayoutPreset.allCases
+    var boards: [Board] = []
+    var count: Int { presets.count + boards.count }
+
+    func geometry(style: PaletteGeometry.Style, maxWidth: CGFloat, portrait: Bool) -> PaletteGeometry {
+        let width: CGFloat = style == .demo ? 12 + 57 * CGFloat(count) : 24 + 94 * CGFloat(count)
+        return PaletteGeometry(width: min(width, maxWidth), portrait: portrait, style: style,
+                               presets: presets, boardCount: boards.count)
+    }
+}
+
 @MainActor final class Templates: ObservableObject {
     private let defaults: UserDefaults
+    @Published var stripSelection: StripSelection? {
+        didSet {
+            if let stripSelection, let data = try? JSONEncoder().encode(stripSelection) {
+                defaults.set(data, forKey: "stripSelection")
+            } else { defaults.removeObject(forKey: "stripSelection") }
+        }
+    }
     @Published var groups: [DisplayGroup] {
         didSet {
             if let data = try? JSONEncoder().encode(groups) { defaults.set(data, forKey: "displayGroups") }
@@ -207,6 +232,9 @@ struct DisplayDiagram {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        if let data = defaults.data(forKey: "stripSelection") {
+            stripSelection = try? JSONDecoder().decode(StripSelection.self, from: data)
+        }
         let groupData = defaults.data(forKey: "displayGroups") ?? Data()
         groups = (try? JSONDecoder().decode([DisplayGroup].self, from: groupData)) ?? []
         let data = defaults.data(forKey: "templates") ?? Data()
@@ -258,6 +286,12 @@ struct Board: Identifiable, Sendable {
 
     func blocked(_ message: String) -> Board {
         Board(id: id, title: title, displays: displays, gap: gap, zones: [], problem: message)
+    }
+
+    func projection(into canvas: CGRect, padding: CGFloat, gutter: CGFloat) -> ZoneProjection {
+        let members = zones.first?.screens ?? displays
+        let area = DisplayGroup.canvasArea(members) ?? members.first?.workArea ?? canvas
+        return ZoneProjection(area: area, gap: gap, canvas: canvas, padding: padding, gutter: gutter)
     }
 
     init(_ template: Template, on display: Display, gap: CGFloat) {
