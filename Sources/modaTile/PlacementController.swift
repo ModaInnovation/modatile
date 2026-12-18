@@ -64,9 +64,8 @@ final class PlacementController {
     var trigger: Trigger = .automatic
     var canUndo: Bool { !history.undo.isEmpty && !applying }
     var canRecall: Bool { !history.group.isEmpty && !applying }
-    var recallTitle: String {
-        let title = tr("回到这组", "Return to group")
-        return history.group.isEmpty ? title : title + "（" + String(history.group.count) + "）"
+    func groupStatus() async throws -> [GroupMemberStatus] {
+        try await windows.groupStatus(history.group)
     }
     var canContinue: Bool { history.continuation != nil && !applying }
     var needsMain: Bool { history.needsMain && canRecall }
@@ -498,7 +497,7 @@ final class PlacementController {
         }
     }
 
-    func recall(selectingMainFrom app: NSRunningApplication? = nil) {
+    func recall(selectingMainFrom app: NSRunningApplication? = nil, member: WindowRef? = nil) {
         guard !applying else { return }
         cancel()
         guard canRecall else { report(WindowProblem.noGroup); return }
@@ -506,54 +505,23 @@ final class PlacementController {
         lookup = Task { [self] in
             defer { if current == generation { lookup = nil } }
             do {
+                var proposed = history
+                var selection = member
                 if let app {
-                    let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+                    selection = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier).window
                     guard current == generation else { return }
-                    guard history.selectMain(target.window) else {
-                        feedback.show(tr("请选择这组里的窗口。", "Select a window in this group."), on: nil)
-                        return
-                    }
                 }
-                let result = try await windows.recall(history.group)
+                if let selection, !proposed.selectMain(selection) {
+                    feedback.show(tr("请选择这组里的窗口。", "Select a window in this group."), on: nil)
+                    return
+                }
+                let result = try await windows.recall(proposed.group)
                 guard generation == current else { return }
-                var messages = [tr("已带回 \(result.returned) 扇窗口。", "Returned \(result.returned) window(s).")]
-                if result.offSpace > 0 {
-                    messages.append(tr("\(result.offSpace) 扇窗口已离开当前桌面。", "\(result.offSpace) window(s) left this desktop."))
-                }
-                if result.permission > 0 {
-                    messages.append(tr("\(result.permission) 扇窗口需要 App 访问权限。", "\(result.permission) window(s) need app access."))
-                }
-                if result.unavailable > 0 {
-                    messages.append(tr("\(result.unavailable) 扇窗口已关闭或不可用。", "\(result.unavailable) window(s) closed or unavailable."))
-                }
-                if let mainFailure = result.mainFailure {
-                    history.needsMain = true
-                    let message: String
-                    switch mainFailure {
-                    case .offSpace: message = tr("主窗已离开当前桌面。", "The main window left this desktop.")
-                    case .permission: message = tr("主窗需要 App 访问权限。", "The main window needs app access.")
-                    case .unavailable: message = tr("主窗已关闭或不可用。", "The main window is closed or unavailable.")
-                    }
-                    messages.append(message)
-                    messages.append(tr("选中组内窗口，再从菜单栏点「设为主窗」。",
-                                       "Select a group member and choose Set as main window from the menu bar."))
-                } else {
-                    history.needsMain = false
-                }
-                if result.mainFailure == nil && !result.focused {
-                    messages.append(tr("请点按主窗继续输入。", "Click the main window to continue typing."))
-                }
-                feedback.show(messages.joined(separator: " "), on: nil)
+                if result.mainFailure == nil { history = proposed }
+                history.needsMain = result.mainFailure != nil
+                feedback.show(result.message, on: nil)
             } catch {
-                if current == generation {
-                    if (error as? WindowProblem) == .noGroup {
-                        history.needsMain = true
-                        feedback.show(tr("主窗不可用。选中组内窗口，再从菜单栏点「设为主窗」。",
-                                         "Main window unavailable. Select a group member and choose Set as main window."), on: nil)
-                    } else {
-                        report(error, app: app)
-                    }
-                }
+                if current == generation { report(error, app: app) }
             }
         }
     }

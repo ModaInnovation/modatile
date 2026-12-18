@@ -14,6 +14,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     private var status: NSStatusItem?
     private var settings: SettingsWindow?
     private var menuApp: NSRunningApplication?
+    private var menuLookup: Task<Void, Never>?
     @Published var page: SettingsPage = .general
     @Published private(set) var access = WindowAccess.current()
     @Published private(set) var accessTarget: NSRunningApplication?
@@ -207,6 +208,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        menuLookup?.cancel()
         menuApp = NSWorkspace.shared.frontmostApplication
         menu.removeAllItems()
         func add(_ title: String, _ symbol: String, _ action: Selector, enabled: Bool = true) {
@@ -224,8 +226,8 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         if placement.canContinue {
             add(tr("接着排…", "Continue arranging…"), "rectangle.grid.2x2", #selector(continueArranging))
         }
-        let recallShortcut = shortcuts.bindings[.recall].map { "　" + $0.display } ?? ""
-        add(placement.recallTitle + recallShortcut, Action.recall.symbol, #selector(recallGroup), enabled: placement.canRecall)
+        add(title(.recall), Action.recall.symbol, #selector(recallGroup), enabled: placement.canRecall)
+        if placement.canRecall { addGroupMenu(to: menu) }
         if placement.needsMain {
             add(tr("设为主窗", "Set as main window"), "macwindow", #selector(selectMain), enabled: menuApp != nil)
         }
@@ -239,6 +241,43 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         }
         menu.addItem(.separator())
         add(tr("退出 modaTile", "Quit modaTile"), "power", #selector(quit))
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuLookup?.cancel()
+        menuLookup = nil
+    }
+
+    private func addGroupMenu(to menu: NSMenu) {
+        let title = tr("组内窗口", "Group windows")
+        let parent = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+        parent.image = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: nil)
+        let members = NSMenu(title: title)
+        members.autoenablesItems = false
+        parent.submenu = members
+        members.addItem(withTitle: tr("正在检查…", "Checking…"), action: nil, keyEquivalent: "").isEnabled = false
+        menuLookup = Task { [weak self] in
+            guard let self, let rows = try? await placement.groupStatus(), !Task.isCancelled else { return }
+            let ready = rows.filter { $0.issue == nil }.count
+            parent.title = title + tr("（\(ready)／\(rows.count) 可用）", " (\(ready)/\(rows.count) available)")
+            members.removeAllItems()
+            members.addItem(.sectionHeader(title: tr("选择主窗并回组", "Choose a main window and return")))
+            for (index, row) in rows.enumerated() {
+                let name = row.name.count > 52 ? String(row.name.prefix(25)) + "…" + String(row.name.suffix(24)) : row.name
+                let reason = row.issue.map { " · " + $0.reason } ?? ""
+                let item = members.addItem(withTitle: name + reason, action: #selector(recallMember(_:)), keyEquivalent: "")
+                item.state = index == 0 ? .on : .off
+                item.toolTip = row.name + reason
+                item.isEnabled = row.issue == nil
+                item.representedObject = row.window
+                item.target = self
+            }
+        }
+    }
+
+    @objc private func recallMember(_ sender: NSMenuItem) {
+        guard let window = sender.representedObject as? WindowRef else { return }
+        placement.recall(member: window)
     }
 
     @objc private func chooseLayout() { placement.choose(for: menuApp) }

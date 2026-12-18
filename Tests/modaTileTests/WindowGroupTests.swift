@@ -36,12 +36,13 @@ struct WindowGroupTests {
     }
 
     @Test func recallStatusKeepsPartialResultsVisible() {
-        let result = RecallResult(returned: 2, offSpace: 1, permission: 1, unavailable: 0,
-                                  mainFailure: nil, focused: true)
-        #expect(result.returned == 2)
-        #expect(result.offSpace == 1)
-        #expect(result.permission == 1)
-        #expect(result.focused)
+        let result = RecallResult(returned: 2, skipped: [.offSpace, .permission], mainFailure: .unavailable)
+        let message = result.message
+        #expect(message.contains("2"))
+        #expect(message.contains(RecallFailure.offSpace.reason))
+        #expect(message.contains(RecallFailure.permission.reason))
+        #expect(message.contains(RecallFailure.unavailable.reason))
+        #expect(!message.contains(RecallFailure.focus.reason))
     }
 
     @Test func skippedUndoKeepsGroupAndRetriesOnlyMissingDisplays() {
@@ -131,14 +132,15 @@ struct WindowGroupTests {
         let main = Candidate(snapshot: placement(1).before, title: "Editor", minimum: .zero)
         let reference = Candidate(snapshot: placement(2).before, title: "Reference", minimum: CGSize(width: 900, height: 180))
         let list = WindowList(main: main, others: [reference])
-        let board = Board(LayoutPreset.halves, on: screen, gap: 10)
+        let board = Board(LayoutPreset.wideLeft, on: screen, gap: 10)
         let picker = BoardPicker(boards: [board], list: list, anchor: screen, screens: [screen])
         picker.assign(1)
         #expect(picker.assigned == [0: 0])
         #expect(picker.notice != nil)
-        picker.select(1)
+        picker.select(0)
         picker.assign(1)
-        #expect(picker.assigned == [0: 0])
+        #expect(picker.assigned == [0: 1])
+        #expect(picker.notice == nil)
     }
 
     @Test @MainActor func legacyShortcutsAndClearedBinding() throws {

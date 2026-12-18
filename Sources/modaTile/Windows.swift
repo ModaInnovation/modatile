@@ -356,13 +356,22 @@ actor WindowService {
     // 同一 App 的重叠窗口在分区后才能区分。已有的窗口编号始终优先。
     private func identify(_ placements: [Placement]) -> [Placement] {
         guard placements.contains(where: { $0.desktopID == nil }) else { return placements }
-        let desktop = DesktopWindow.current()
-        return placements.map { item in
-            var identified = item
-            let current = Snapshot(window: item.before.window, frame: item.after)
-            identified.desktopID = desktop.uniqueID(for: current) ?? item.desktopID
-            return identified
+        // 窗口服务器可能还在报告落位前的边界，等同一帧中各成员都能唯一匹配再保存。
+        for attempt in 0...5 {
+            let desktop = DesktopWindow.current()
+            let identified = placements.map { item in
+                var result = item
+                let current = Snapshot(window: item.before.window, frame: item.after)
+                if item.desktopID == nil { result.desktopID = desktop.uniqueID(for: current) }
+                return result
+            }
+            let ids = identified.compactMap(\.desktopID)
+            if Set(ids).count == placements.count, identified.allSatisfy({ item in
+                desktop.contains { $0.id == item.desktopID && $0.matches(item.before.window, frame: item.after) }
+            }) { return identified }
+            if attempt < 5 { Thread.sleep(forTimeInterval: 0.012) }
         }
+        return placements
     }
 
     func undo(_ placements: [Placement], screens: [Display]) -> [Int: WindowProblem] {

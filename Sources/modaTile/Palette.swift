@@ -28,22 +28,23 @@ final class Feedback: FloatingPanel {
     func show(_ text: String, on display: Display?) {
         guard let area = display?.visible ?? NSScreen.main?.visibleFrame else { return }
         expiration?.invalidate()
-        let label = NSTextField(labelWithString: text)
+        let label = NSTextField(wrappingLabelWithString: text)
         label.font = .systemFont(ofSize: 14, weight: .medium)
         label.textColor = .labelColor
         label.alignment = .center
-        label.sizeToFit()
-        let box = NSView(frame: CGRect(x: 0, y: 0, width: min(label.frame.width + 40, area.width - 24), height: 46))
+        label.preferredMaxLayoutWidth = max(1, min(500, area.width - 64))
+        let size = label.intrinsicContentSize
+        let box = NSView(frame: CGRect(x: 0, y: 0, width: ceil(size.width) + 40, height: max(46, ceil(size.height) + 24)))
         box.wantsLayer = true
         box.layer?.cornerRadius = 15
         box.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.97).cgColor
-        label.frame = CGRect(x: 12, y: 14, width: box.frame.width - 24, height: 20)
+        label.frame = box.bounds.insetBy(dx: 18, dy: (box.frame.height - ceil(size.height)) / 2)
         box.addSubview(label)
         contentView = box
         setFrame(CGRect(x: area.midX - box.frame.width / 2, y: area.minY + 44,
                         width: box.frame.width, height: box.frame.height).integral, display: true)
         orderFrontRegardless()
-        expiration = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in
+        expiration = Timer.scheduledTimer(withTimeInterval: size.height > 24 ? 5 : 2.5, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.orderOut(nil) }
         }
     }

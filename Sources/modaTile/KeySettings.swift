@@ -15,7 +15,8 @@ struct KeySettings: View {
                     Text(action.title).font(.system(size: 15, weight: .medium))
                     Spacer(minLength: 8)
                     if keys.failed.contains(action) {
-                        Text(tr("已占用", "In use")).font(.callout).foregroundStyle(Theme.warning)
+                        Text(tr("已占用，请重新录制", "In use. Record a new shortcut."))
+                            .font(.callout).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
                     }
                     Button {
                         if recording { keys.cancel() } else { keys.begin(action) }
