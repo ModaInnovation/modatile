@@ -6,6 +6,7 @@ import SwiftUI
 final class TileController: NSObject, ObservableObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     let shortcuts = Shortcuts()
     let templates = Templates()
+    @Published private(set) var screens = Display.current()
     var editorArea: CGRect {
         settings?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
     }
@@ -79,7 +80,12 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         if login != .enabled || access == .basic { showSettings() }
     }
 
-    @objc private func displayChanged() { placement.screenChanged() }
+    @objc private func displayChanged() {
+        screens = Display.current()
+        placement.screenChanged()
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) { screens = Display.current() }
     @objc private func spaceChanged() { placement.cancel() }
 
     func applicationWillTerminate(_ notification: Notification) {

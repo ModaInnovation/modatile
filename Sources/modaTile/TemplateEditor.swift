@@ -51,6 +51,12 @@ struct TemplateEditor: View {
         .alert(tr("删除当前模板？", "Delete this template?"), isPresented: $deleting) {
             Button(tr("删除", "Delete"), role: .destructive) { library.delete() }
             Button(tr("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            if library.groups.contains(where: { group in
+                group.canvasID == library.selection || group.slots.contains { $0.templateID == library.selection }
+            }) {
+                Text(tr("引用此模板的显示器组合需要重新选择布局。", "Choose a replacement layout for any display group that uses this template."))
+            }
         }
     }
 

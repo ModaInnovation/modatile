@@ -95,7 +95,7 @@ private struct SettingsView: View {
                     case .keys: KeySettings(keys: app.shortcuts)
                     case .updates: UpdatePreferences()
                     case .custom:
-                        TemplateEditor(library: app.templates, area: app.editorArea, gap: CGFloat(app.gap))
+                        LayoutPreferences(app: app)
                     }
                 }
                 .padding(.horizontal, 20).padding(.bottom, 18)

@@ -128,6 +128,11 @@ extension CGRect {
 
 @MainActor final class Templates: ObservableObject {
     private let defaults: UserDefaults
+    @Published var groups: [DisplayGroup] {
+        didSet {
+            if let data = try? JSONEncoder().encode(groups) { defaults.set(data, forKey: "displayGroups") }
+        }
+    }
     @Published var saved: [Template] {
         didSet {
             if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: "templates") }
@@ -145,6 +150,8 @@ extension CGRect {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        let groupData = defaults.data(forKey: "displayGroups") ?? Data()
+        groups = (try? JSONDecoder().decode([DisplayGroup].self, from: groupData)) ?? []
         let data = defaults.data(forKey: "templates") ?? Data()
         var saved = (try? JSONDecoder().decode([Template].self, from: data)) ?? []
         if saved.isEmpty { saved = [.development] }
@@ -170,14 +177,29 @@ extension CGRect {
 struct Zone: Sendable {
     let display: Display
     let frame: CGRect
+    var members: [Display] = []
+    var screens: [Display] { members.isEmpty ? [display] : members }
 }
 
 struct Board: Identifiable, Sendable {
     let id: UUID
     let title: String
     let displays: [Display]
-    let zones: [Zone]
-    let problem: String?
+    var labels: [CGDirectDisplayID: String] = [:]
+    var zones: [Zone]
+    var problem: String?
+
+    init(id: UUID, title: String, displays: [Display], zones: [Zone], problem: String?) {
+        self.id = id
+        self.title = title
+        self.displays = displays
+        self.zones = zones
+        self.problem = problem
+    }
+
+    func blocked(_ message: String) -> Board {
+        Board(id: id, title: title, displays: displays, zones: [], problem: message)
+    }
 
     init(_ template: Template, on display: Display, gap: CGFloat) {
         id = template.id

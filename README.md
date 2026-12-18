@@ -62,6 +62,14 @@ In **Settings → Custom**, select a zone to split it horizontally or vertically
 
 Drag to the active template in the panel to move one window. For several windows, press ⌃⌥T, then L, or click **Arrange windows**. Choose a zone, then a window. Use ← → for zones, ↑ ↓ and Space to assign a window, Delete to clear a zone, and [ or ] for templates. Return applies the preview. Esc cancels. Unassigned zones stay empty. If a window exceeds its zone, modaTile attempts to roll back the group. ⌃⌥Z restores the latest group, skipping windows you moved manually.
 
+### Display groups
+
+In **Settings → Custom → Display groups**, check the displays you want, label them, and choose a template or Fill for each. Save the group. For a folding display with two extended screens, use the numbered map to identify the upper and lower panels. A pair of matching models follows the relative order in macOS when reconnected in the same orientation. Review the map after changing the arrangement. A missing screen or deleted template makes the affected group unavailable until you reconnect or edit it.
+
+Press ⌃⌥T, then L. Choose a group from the menu, or use **All displays** with the active template or **One per display**. Pick a zone and choose **Move current** to send one window there. To place a group, assign windows from the visible desktops and choose **Apply layout**. ⌃⌥Z restores eligible windows to their original screens. Groups store screen and layout choices. Choose the actual windows each time.
+
+Each display normally gets its own zones. To deliberately span adjacent screens, mark both as **Span** and choose a canvas template. This requires a continuous horizontal or vertical strip of usable screen space and macOS “Displays have separate Spaces” turned off. Independent layouts work with either setting.
+
 ### Compare two windows
 
 Start in the window you want to type in. The picker lists eligible windows on the same display and desktop, including separate documents in one app. Hover over a row to outline the original window. For matching or missing titles, choose **Identify…** and click the original window. The blue preview is your main window and teal is the reference. Press Tab to return to single-window layouts or Esc to cancel.

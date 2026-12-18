@@ -1,0 +1,165 @@
+import AppKit
+
+extension Templates {
+    func quickLayout(on screen: Display, screens: [Display], gap: CGFloat) -> Board? {
+        for group in groups {
+            let matches = group.matched(to: screens)
+            guard group.slots.allSatisfy({ !$0.included || matches[$0.id] != nil }),
+                  let slot = group.slots.first(where: { $0.included && !$0.spans && matches[$0.id] == screen }) else { continue }
+            let layout = slot.templateID == nil ? Template(name: Tile.fill.name) : saved.first { $0.id == slot.templateID }
+            guard let layout else { continue }
+            let quick = Board(layout, on: screen, gap: gap)
+            if quick.problem == nil { return quick }
+        }
+        let quick = Board(active, on: screen, gap: gap)
+        return quick.problem == nil ? quick : nil
+    }
+
+    func boards(on screen: Display, screens: [Display], gap: CGFloat, separateSpaces: Bool) -> [Board] {
+        let ordered = [active] + saved.filter { $0.id != selection }
+        var boards = ordered.map { Board($0, on: screen, gap: gap) }
+        var combinations = groups.map { $0.board(screens: screens, templates: saved, gap: gap, separateSpaces: separateSpaces) }
+        if screens.count > 1 {
+            var all = DisplayGroup(name: tr("全部显示器", "All displays"), screens: screens)
+            for index in all.slots.indices { all.slots[index].templateID = active.id }
+            combinations.append(all.board(screens: screens, templates: saved, gap: gap, separateSpaces: separateSpaces))
+            let full = DisplayGroup(name: tr("每屏一窗", "One per display"), screens: screens)
+            combinations.append(full.board(screens: screens, templates: saved, gap: gap, separateSpaces: separateSpaces))
+        }
+        boards.insert(contentsOf: combinations.filter { $0.problem == nil }, at: 0)
+        boards.append(contentsOf: combinations.filter { $0.problem != nil })
+        return boards
+    }
+}
+
+struct ScreenSlot: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    let key: String
+    let model: String
+    let frame: CGRect
+    var label = ""
+    var included = true
+    var spans = false
+    var templateID: UUID?
+
+    init(_ display: Display) {
+        key = display.key
+        model = display.model
+        frame = display.flipped(display.frame)
+    }
+}
+
+struct DisplayGroup: Codable, Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var name: String
+    var slots: [ScreenSlot]
+    var canvasID: UUID?
+
+    init(name: String, screens: [Display]) {
+        self.name = name
+        slots = screens.sorted { Self.precedes($0.flipped($0.frame), $1.flipped($1.frame)) }.map(ScreenSlot.init)
+    }
+
+    private static func precedes(_ a: CGRect, _ b: CGRect) -> Bool {
+        if a.midY == b.midY { return a.midX < b.midX }
+        return a.midY < b.midY
+    }
+
+    // 同型号双屏可能交换连接端口。按系统排列匹配它们的位置，跨方向变化则使用唯一标识。
+    func matched(to screens: [Display]) -> [UUID: Display] {
+        var matches: [UUID: Display] = [:]
+        for model in Set(slots.map(\.model)) {
+            let saved = slots.filter { $0.model == model }.sorted { Self.precedes($0.frame, $1.frame) }
+            let connected = screens.filter { $0.model == model }.sorted { Self.precedes($0.flipped($0.frame), $1.flipped($1.frame)) }
+            if saved.count == 2 && connected.count == 2 {
+                let a = saved[0].frame, b = saved[1].frame
+                let c = connected[0].frame, d = connected[1].frame
+                let horizontal = abs(a.midX - b.midX) > abs(a.midY - b.midY)
+                if horizontal == (abs(c.midX - d.midX) > abs(c.midY - d.midY)) {
+                    let orderedSlots = horizontal ? saved.sorted { $0.frame.midX < $1.frame.midX } : saved
+                    let orderedScreens = horizontal ? connected.sorted { $0.frame.midX < $1.frame.midX } : connected
+                    for (slot, display) in zip(orderedSlots, orderedScreens) { matches[slot.id] = display }
+                    continue
+                }
+            }
+            for slot in saved {
+                let exact = connected.filter { $0.key == slot.key }
+                if exact.count == 1 && saved.filter({ $0.key == slot.key }).count == 1 {
+                    matches[slot.id] = exact[0]
+                } else if saved.count == 1 && connected.count == 1 {
+                    matches[slot.id] = connected[0]
+                }
+            }
+        }
+        return matches
+    }
+
+    func board(screens: [Display], templates: [Template], gap: CGFloat, separateSpaces: Bool) -> Board {
+        let matches = matched(to: screens)
+        let enabled = slots.filter(\.included)
+        let displays = enabled.compactMap { matches[$0.id] }
+        var result = Board(id: id, title: name, displays: displays, zones: [], problem: nil)
+        guard !enabled.isEmpty else { return result.blocked(tr("请选择显示器。", "Select a display.")) }
+        guard displays.count == enabled.count else {
+            return result.blocked(tr("组合中的显示器未连接或无法识别。", "A display is missing or could not be identified."))
+        }
+        for (slot, display) in zip(enabled, displays) {
+            let name = slot.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            result.labels[display.id] = name.isEmpty ? display.name : name
+        }
+        func addLayout(_ templateID: UUID?, area: CGRect, on members: [Display]) -> Bool {
+            let frames: [CGRect]
+            if let templateID {
+                guard let template = templates.first(where: { $0.id == templateID }) else { return false }
+                let geometry = template.geometry(in: area, gap: gap)
+                guard geometry.fits else { return false }
+                frames = geometry.cells.map(\.frame)
+            } else { frames = [Tile.fill.frame(in: area, gap: gap)] }
+            for frame in frames {
+                guard let display = Display.containing(frame, in: members) else { return false }
+                result.zones.append(Zone(display: display, frame: frame, members: members))
+            }
+            return true
+        }
+        let canvas = enabled.filter(\.spans).compactMap { matches[$0.id] }
+        if !canvas.isEmpty {
+            guard !separateSpaces else {
+                return result.blocked(tr("独立空间已开启，请使用每屏布局。", "Displays have separate Spaces. Use per-display layouts."))
+            }
+            guard let area = Self.canvasArea(canvas) else {
+                return result.blocked(tr("跨屏画布需要水平或垂直相邻的显示器。", "A canvas needs adjacent displays in a row or column."))
+            }
+            guard addLayout(canvasID, area: area, on: canvas) else { return result.blocked(Self.invalidLayout) }
+        }
+        for slot in enabled where !slot.spans {
+            guard let display = matches[slot.id], addLayout(slot.templateID, area: display.workArea, on: [display]) else {
+                return result.blocked(Self.invalidLayout)
+            }
+        }
+        return result
+    }
+
+    private static var invalidLayout: String {
+        tr("模板缺失或放不下，请在显示器设置中重新选择。", "A template is missing or too large. Check display settings.")
+    }
+
+    static func canvasArea(_ screens: [Display]) -> CGRect? {
+        guard screens.count >= 2 else { return nil }
+        // 仅取连续的公共条带，避免把错位屏幕之间的空白区当作可用桌面。
+        let frames = screens.map(\.workArea)
+        for across in [true, false] {
+            let sorted = frames.sorted { across ? $0.minX < $1.minX : $0.minY < $1.minY }
+            guard zip(sorted, sorted.dropFirst()).allSatisfy({ across ? $0.maxX == $1.minX : $0.maxY == $1.minY }) else { continue }
+            var strip = sorted[0]
+            for rect in sorted.dropFirst() {
+                let start = across ? max(strip.minY, rect.minY) : max(strip.minX, rect.minX)
+                let end = across ? min(strip.maxY, rect.maxY) : min(strip.maxX, rect.maxX)
+                guard end > start else { return nil }
+                if across { strip = CGRect(x: strip.minX, y: start, width: rect.maxX - strip.minX, height: end - start) }
+                else { strip = CGRect(x: start, y: strip.minY, width: end - start, height: rect.maxY - strip.minY) }
+            }
+            return strip
+        }
+        return nil
+    }
+}

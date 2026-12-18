@@ -41,6 +41,7 @@ struct Placement: Sendable {
     let display: Display
     let tile: Tile
     var desktopID: CGWindowID?
+    var requiredDisplays: [Display] = []
 }
 
 extension AXUIElement {
@@ -197,12 +198,12 @@ actor WindowService {
         }
     }
 
-    private func move(_ snapshot: Snapshot, to target: CGRect, tile: Tile, display: Display) throws -> Placement {
+    private func move(_ snapshot: Snapshot, to target: CGRect, tile: Tile, display: Display, within area: CGRect? = nil) throws -> Placement {
         let element = snapshot.window.element
         guard var actual = write(element, frame: target) else { throw WindowProblem.failed }
         if !actual.matches(target, tolerance: 0) {
             // 终端常按字符对齐，部分 App 还限制最小宽度。优先保留用户选中的边。
-            let origin = Self.alignedOrigin(size: actual.size, target: target, tile: tile, area: display.workArea)
+            let origin = Self.alignedOrigin(size: actual.size, target: target, tile: tile, area: area ?? display.workArea)
             element.position(origin)
             guard let adjusted = element.frame, abs(adjusted.minX - origin.x) <= 3,
                   abs(adjusted.minY - origin.y) <= 3, display.workArea.intersects(adjusted) else {
@@ -290,7 +291,7 @@ actor WindowService {
         }
     }
 
-    func placeZones(_ entries: [Assignment], afterDrag: Bool = false) throws -> [Placement] {
+    func placeZones(_ entries: [Assignment], afterDrag: Bool = false, screens: [Display]) throws -> [Placement] {
         guard !entries.isEmpty, !afterDrag || entries.count == 1 else { throw WindowProblem.unavailable }
         let desktop = DesktopWindow.current()
         let ids = entries.map { desktop.uniqueID(for: $0.snapshot) }
@@ -309,8 +310,12 @@ actor WindowService {
                 if afterDrag { try check(entry.snapshot.window.element) }
                 else { try validate(entry.snapshot, id: ids[index]) }
                 writing = entry.snapshot
-                var result = try move(entry.snapshot, to: entry.zone.frame, tile: .fill, display: entry.zone.display)
+                var result = try move(entry.snapshot, to: entry.zone.frame, tile: .fill, display: entry.zone.display, within: entry.zone.frame)
                 result.desktopID = ids[index]
+                result.requiredDisplays = entry.zone.screens
+                if let source = Display.containing(entry.snapshot.frame, in: screens), !result.requiredDisplays.contains(source) {
+                    result.requiredDisplays.append(source)
+                }
                 completed.append(result)
                 writing = nil
                 guard entry.zone.frame.contains(result.after) else { throw WindowProblem.overlap }
@@ -330,10 +335,13 @@ actor WindowService {
         }
     }
 
-    func undo(_ placements: [Placement]) -> [WindowProblem] {
+    func undo(_ placements: [Placement], screens: [Display]) -> [WindowProblem] {
         var failures = [WindowProblem]()
         for placement in placements.reversed() {
             do {
+                guard screens.contains(placement.display), placement.requiredDisplays.allSatisfy(screens.contains) else {
+                    throw WindowProblem.offSpace
+                }
                 let target = Snapshot(window: placement.before.window, frame: placement.after)
                 try validate(target, id: placement.desktopID)
                 try restore(placement.before, ifUnchanged: placement.after)

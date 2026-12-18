@@ -4,6 +4,7 @@ import SwiftUI
     let boards: [Board]
     let candidates: [Candidate]
     let anchor: Display
+    let screens: [Display]
     @Published private(set) var boardIndex = 0
     @Published private(set) var slot = 0
     @Published private(set) var cursor = 0
@@ -14,9 +15,10 @@ import SwiftUI
     var confirm: (([Assignment]) -> Void)?
     var back: (() -> Void)?
 
-    init(boards: [Board], list: WindowList, anchor: Display) {
+    init(boards: [Board], list: WindowList, anchor: Display, screens: [Display]) {
         self.boards = boards
         self.anchor = anchor
+        self.screens = screens
         candidates = [list.main] + list.others
         reset()
     }
@@ -51,11 +53,16 @@ import SwiftUI
         preview?()
     }
 
+    func sendCurrent() {
+        guard board.zones.indices.contains(slot) else { return }
+        confirm?([Assignment(snapshot: candidates[0].snapshot, zone: board.zones[slot])])
+    }
+
     func assign(_ index: Int, identified: Bool = false) {
         guard candidates.indices.contains(index), !board.zones.isEmpty else { return }
         let item = candidates[index]
         if item.requiresClick && !identified {
-            identify?(Display.containing(item.snapshot.frame, in: board.displays) ?? anchor)
+            identify?(Display.containing(item.snapshot.frame, in: screens) ?? anchor)
             return
         }
         if let prior = assigned.first(where: { $0.value == index })?.key { assigned[prior] = assigned[slot] }
@@ -96,7 +103,13 @@ struct BoardView: View {
                 if picker.boards.count > 1 {
                     IconAction(title: tr("上一组", "Previous"), symbol: "chevron.left.circle") { picker.changeBoard(-1) }
                 }
-                Text(picker.board.title).font(.headline).lineLimit(1)
+                if picker.boards.count > 1 {
+                    Menu(picker.board.title) {
+                        ForEach(picker.boards.indices, id: \.self) { index in
+                            Button(picker.boards[index].title) { picker.changeBoard(index - picker.boardIndex) }
+                        }
+                    }.frame(width: 195)
+                } else { Text(picker.board.title).font(.headline).lineLimit(1) }
                 if picker.boards.count > 1 {
                     IconAction(title: tr("下一组", "Next"), symbol: "chevron.right.circle") { picker.changeBoard(1) }
                 }
@@ -121,9 +134,17 @@ struct BoardView: View {
                 Divider()
                 HStack {
                     let count = picker.assigned.count
-                    Text(tr("已选 \(count)／\(picker.board.zones.count)", "\(count) of \(picker.board.zones.count) assigned"))
-                        .foregroundStyle(Theme.quiet).monospacedDigit()
+                    VStack(alignment: .leading, spacing: 1) {
+                        let zone = picker.board.zones[picker.slot]
+                        if let label = picker.board.labels[zone.display.id] {
+                            Text(verbatim: zone.screens.count > 1 ? tr("跨屏画布", "Spanning canvas") : label).lineLimit(1)
+                        }
+                        Text(tr("已选 \(count)／\(picker.board.zones.count)", "\(count) of \(picker.board.zones.count) assigned"))
+                            .font(.callout).foregroundStyle(Theme.quiet).monospacedDigit()
+                    }
                     Spacer()
+                    Button(tr("仅移当前窗", "Move current")) { picker.sendCurrent() }
+                        .buttonStyle(ActionStyle())
                     Button(tr("应用布局", "Apply layout")) { picker.confirm?(picker.assignments) }
                         .buttonStyle(ActionStyle(prominent: true)).disabled(count == 0)
                 }
@@ -160,6 +181,7 @@ struct BoardView: View {
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color.opacity(active ? 1 : 0.3), lineWidth: active ? 2 : 1))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).position(x: rect.midX, y: rect.midY)
+                    .help(picker.board.labels[picker.board.zones[index].display.id] ?? picker.board.zones[index].display.name)
             }
         }
     }

@@ -79,9 +79,12 @@ extension WindowService {
         }
     }
 
-    func candidates(for main: Snapshot, on display: Display, screens: [Display]) async throws -> WindowList {
+    func candidates(for main: Snapshot, on display: Display?, screens: [Display]) async throws -> WindowList {
         try validate(main)
-        let visible = DesktopWindow.current().filter { Display.containing($0.frame, in: screens) == display }
+        let visible = DesktopWindow.current().filter { item in
+            guard let owner = Display.containing(item.frame, in: screens) else { return false }
+            return display == nil || owner == display
+        }
         let access = WindowAccess.current()
         var seen = Set<pid_t>()
         let pids = visible.map(\.pid).filter { seen.insert($0).inserted }

@@ -62,7 +62,10 @@ final class PlacementController {
 
     init(templates: Templates) {
         self.templates = templates
-        panel.activeTemplate = { [weak self] in self?.templates.active ?? .development }
+        panel.quickLayout = { [weak self] screen in
+            guard let self else { return nil }
+            return templates.quickLayout(on: screen, screens: Display.current(), gap: gap)
+        }
         panel.onArrange = { [weak self] in self?.arrange() }
         panel.onZone = { [weak self] zone in
             guard let self, let target = self.keyboardTarget else { return }
@@ -156,11 +159,10 @@ final class PlacementController {
             }
             do {
                 let screens = Display.current()
-                let list = try await windows.candidates(for: target, on: display, screens: screens)
+                let list = try await windows.candidates(for: target, on: nil, screens: screens)
                 guard generation == current else { return }
-                let ordered = [templates.active] + templates.saved.filter { $0.id != templates.selection }
-                let boards = ordered.map { Board($0, on: display, gap: gap) }
-                let picker = BoardPicker(boards: boards, list: list, anchor: display)
+                let boards = templates.boards(on: display, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
+                let picker = BoardPicker(boards: boards, list: list, anchor: display, screens: screens)
                 picker.confirm = { [weak self] in self?.placeZones($0) }
                 panel.showBoard(picker)
             } catch {
@@ -193,9 +195,9 @@ final class PlacementController {
             defer { applying = false }
             if afterDrag { try? await Task.sleep(for: .milliseconds(45)) }
             let screens = Display.current()
-            guard current == generation, entries.allSatisfy({ screens.contains($0.zone.display) }) else { return }
+            guard current == generation, entries.allSatisfy({ $0.zone.screens.allSatisfy(screens.contains) }) else { return }
             do {
-                let placed = try await windows.placeZones(entries, afterDrag: afterDrag)
+                let placed = try await windows.placeZones(entries, afterDrag: afterDrag, screens: screens)
                 history = placed
                 comparing = false
                 if current == generation, target == first.snapshot.window { _ = await windows.foreground(placed) }
@@ -417,16 +419,11 @@ final class PlacementController {
         guard !applying else { return }
         cancel()
         guard let latest = history.first else { report(WindowProblem.expired); return }
-        guard Display.current().contains(latest.display) else {
-            history = []
-            comparing = false
-            report(WindowProblem.offSpace)
-            return
-        }
+        let screens = Display.current()
         applying = true
         Task { [self] in
             defer { applying = false }
-            let failures = await windows.undo(history)
+            let failures = await windows.undo(history, screens: screens)
             history = []
             comparing = false
             if !failures.isEmpty {
@@ -435,7 +432,7 @@ final class PlacementController {
                     let message = failure == .unavailable ? tr("已跳过关闭或不可用的窗口。", "Skipped a closed or unavailable window.") : failure.localizedDescription
                     if !messages.contains(message) { messages.append(message) }
                 }
-                feedback.show(messages.joined(separator: " "), on: latest.display)
+                feedback.show(messages.joined(separator: " "), on: screens.contains(latest.display) ? latest.display : nil)
             }
         }
     }

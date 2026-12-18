@@ -148,7 +148,7 @@ final class Palette: FloatingPanel {
     private let arrange = NSButton()
     private var boardPicker: BoardPicker?
     private var previews: [FloatingPanel] = []
-    var activeTemplate: (() -> Template)?
+    var quickLayout: ((Display) -> Board?)?
     var onArrange: (() -> Void)?
     var onZone: ((Zone) -> Void)?
     var onPickZone: ((CGPoint, BoardPicker) -> Void)?
@@ -235,10 +235,7 @@ final class Palette: FloatingPanel {
         view.portrait = display.visible.height > display.visible.width
         let geometry = PaletteGeometry(width: min(588, display.visible.width - 12))
         var size = geometry.size
-        if let template = activeTemplate?() {
-            let board = Board(template, on: display, gap: gap)
-            view.board = board.problem == nil ? board : nil
-        }
+        view.board = quickLayout?(display)
         view.activeZone = nil
         if view.board != nil { size.height += 79 }
         if !dragging { size.height += 34 }

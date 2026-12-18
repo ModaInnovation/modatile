@@ -120,6 +120,9 @@ struct Display: Equatable {
     let frame: CGRect
     let visible: CGRect
     let primaryTop: CGFloat
+    var key = ""
+    var model = ""
+    var name = ""
 
     // AX 的原点是主屏左上角，AppKit 的原点是主屏左下角。
     func flipped(_ rect: CGRect) -> CGRect {
@@ -141,7 +144,13 @@ struct Display: Equatable {
         guard let top = screens.first?.frame.maxY else { return [] }
         return screens.compactMap { screen in
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 else { return nil }
-            return Display(id: number, frame: screen.frame, visible: screen.visibleFrame, primaryTop: top)
+            var display = Display(id: number, frame: screen.frame, visible: screen.visibleFrame, primaryTop: top)
+            if let uuid = CGDisplayCreateUUIDFromDisplayID(number)?.takeRetainedValue() {
+                display.key = CFUUIDCreateString(nil, uuid) as String
+            }
+            display.model = "\(CGDisplayIsBuiltin(number))-\(CGDisplayVendorNumber(number))-\(CGDisplayModelNumber(number))"
+            display.name = screen.localizedName
+            return display
         }
     }
 
