@@ -1,0 +1,127 @@
+import AppKit
+
+struct DesktopWindow {
+    let pid: pid_t
+    let id: CGWindowID
+    let frame: CGRect
+
+    static func current() -> [DesktopWindow] {
+        let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        let entries = info as? [[String: Any]] ?? []
+        return entries.compactMap { entry in
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+                  let id = entry[kCGWindowNumber as String] as? CGWindowID,
+                  entry[kCGWindowLayer as String] as? Int == 0,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds), !frame.isEmpty else { return nil }
+            return DesktopWindow(pid: pid, id: id, frame: frame)
+        }
+    }
+
+    func matches(_ window: WindowRef, frame: CGRect) -> Bool {
+        pid == window.pid && self.frame.matches(frame, tolerance: 2)
+    }
+}
+
+extension Array where Element == DesktopWindow {
+    func uniqueID(for snapshot: Snapshot) -> CGWindowID? {
+        let matches = filter { $0.matches(snapshot.window, frame: snapshot.frame) }
+        return matches.count == 1 ? matches.first?.id : nil
+    }
+}
+
+struct Candidate: Sendable {
+    let snapshot: Snapshot
+    let title: String
+    let minimum: CGSize
+    var requiresClick = false
+}
+
+struct WindowList: Sendable {
+    let main: Candidate
+    let others: [Candidate]
+
+    init(main: Candidate, others: [Candidate]) {
+        self.main = main
+        self.others = others.map { item in
+            var item = item
+            item.requiresClick = item.requiresClick || item.title.isEmpty || ([main] + others).contains { other in
+                other.snapshot.window != item.snapshot.window && other.snapshot.window.pid == item.snapshot.window.pid &&
+                    other.title == item.title
+            }
+            return item
+        }
+    }
+}
+
+extension WindowService {
+    private func candidate(_ snapshot: Snapshot) -> Candidate {
+        let title = snapshot.window.element.attribute(kAXTitleAttribute) as? String ?? ""
+        return Candidate(snapshot: snapshot, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                         minimum: minimum(snapshot))
+    }
+
+    private nonisolated func scan(pid: pid_t, excluding main: WindowRef, visible: [DesktopWindow],
+                                  access: WindowAccess) throws -> [(Int, Snapshot)] {
+        try Task.checkCancellation()
+        guard let running = NSRunningApplication(processIdentifier: pid), !running.isHidden,
+              access.permits(running.bundleIdentifier) else { return [] }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.09)
+        guard let windows = app.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return [] }
+        return try windows.compactMap { element in
+            try Task.checkCancellation()
+            let ref = WindowRef(element: element)
+            guard ref != main, element.attribute(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
+                  let frame = element.frame, let index = visible.firstIndex(where: { $0.matches(ref, frame: frame) }),
+                  (try? check(element)) != nil else { return nil }
+            return (index, Snapshot(window: ref, frame: frame))
+        }
+    }
+
+    func candidates(for main: Snapshot, on display: Display, screens: [Display]) async throws -> WindowList {
+        try validate(main)
+        let visible = DesktopWindow.current().filter { Display.containing($0.frame, in: screens) == display }
+        let access = WindowAccess.current()
+        var seen = Set<pid_t>()
+        let pids = visible.map(\.pid).filter { seen.insert($0).inserted }
+        // 首次连接各应用的辅助功能服务耗时较长。限制并发，只在发起对照后读取。
+        var ordered: [(index: Int, candidate: Candidate)] = []
+        try await withThrowingTaskGroup(of: [(Int, Snapshot)].self) { group in
+            for (offset, pid) in pids.enumerated() {
+                try Task.checkCancellation()
+                if offset >= 6, let batch = try await group.next() {
+                    ordered += batch.map { (index, snapshot) in (index, candidate(snapshot)) }
+                }
+                group.addTask { [self] in
+                    try scan(pid: pid, excluding: main.window, visible: visible, access: access)
+                }
+            }
+            for try await batch in group {
+                ordered += batch.map { (index, snapshot) in (index, candidate(snapshot)) }
+            }
+        }
+        // 同一应用中，另一个桌面的窗口可能恰好具有相同的边界。
+        let results = ordered.sorted { $0.index < $1.index }.map { entry in
+            var item = entry.candidate
+            item.requiresClick = ordered.contains { $0.index == entry.index && $0.candidate.snapshot.window != item.snapshot.window }
+                || visible[entry.index].matches(main.window, frame: main.frame)
+            return item
+        }
+        return WindowList(main: candidate(main), others: results)
+    }
+
+    func foreground(_ placements: [Placement]) -> Bool {
+        guard let main = placements.first, let other = placements.last else { return false }
+        let window = main.before.window
+        let app = AXUIElementCreateApplication(window.pid)
+        AXUIElementSetMessagingTimeout(app, 0.18)
+        AXUIElementPerformAction(other.before.window.element, kAXRaiseAction as CFString)
+        AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+        if app.child(kAXFocusedWindowAttribute).map({ CFEqual($0, window.element) }) != true {
+            AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute as CFString, window.element)
+        }
+        return app.child(kAXFocusedWindowAttribute).map { CFEqual($0, window.element) } == true
+    }
+}

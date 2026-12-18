@@ -19,7 +19,7 @@ enum WindowProblem: LocalizedError {
     }
 }
 
-// 所有跨进程请求都由 WindowService 串行执行。保留元素身份，避免同一个 App 的多个窗口互相替代。
+// 写入由 WindowService 串行执行。保留元素身份，避免同一个 App 的多个窗口互相替代。
 struct WindowRef: @unchecked Sendable, Equatable {
     let element: AXUIElement
     var pid: pid_t {
@@ -40,6 +40,7 @@ struct Placement: Sendable {
     let after: CGRect
     let display: Display
     let tile: Tile
+    var desktopID: CGWindowID?
 }
 
 extension AXUIElement {
@@ -95,7 +96,7 @@ actor WindowService {
 
     init() { AXUIElementSetMessagingTimeout(system, 0.18) }
 
-    func check(_ element: AXUIElement) throws {
+    nonisolated func check(_ element: AXUIElement) throws {
         AXUIElementSetMessagingTimeout(element, 0.18)
         if element.attribute("AXFullScreen") as? Bool == true { throw WindowProblem.fullScreen }
         guard element.attribute(kAXRoleAttribute) as? String == kAXWindowRole,
@@ -116,14 +117,14 @@ actor WindowService {
         return Snapshot(window: WindowRef(element: window), frame: frame)
     }
 
-    func underPointer(_ point: CGPoint) -> Snapshot? {
+    func underPointer(_ point: CGPoint, titleBarOnly: Bool = true) -> Snapshot? {
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
               let hit else { return nil }
         let window = hit.child(kAXWindowAttribute) ?? hit
         var pid: pid_t = 0
         guard AXUIElementGetPid(window, &pid) == .success, pid != getpid(),
-              let frame = window.frame, DragOrigin(frame: frame, point: point).onTitleBar,
+              let frame = window.frame, !titleBarOnly || DragOrigin(frame: frame, point: point).onTitleBar,
               window.attribute(kAXRoleAttribute) as? String == kAXWindowRole else { return nil }
         return Snapshot(window: WindowRef(element: window), frame: frame)
     }
@@ -136,7 +137,7 @@ actor WindowService {
 
     func frame(of window: WindowRef) -> CGRect? { window.element.frame }
 
-    private func minimum(_ snapshot: Snapshot) -> CGSize {
+    func minimum(_ snapshot: Snapshot) -> CGSize {
         guard let known = measurements.first(where: { $0.window == snapshot.window }) else { return .zero }
         return CGSize(width: min(known.minimum.width, snapshot.frame.width),
                       height: min(known.minimum.height, snapshot.frame.height))
@@ -162,26 +163,16 @@ actor WindowService {
         return tile
     }
 
-    func isVisible(_ window: WindowRef, frame: CGRect) -> Bool {
+    func isVisible(_ window: WindowRef, frame: CGRect, id: CGWindowID? = nil) -> Bool {
         // AX 写入响应会早于窗口服务器提交下一帧。仅在两边不同步时复查。
         for attempt in 0...4 {
-            if onDesktop(window.pid, frame: frame) { return true }
+            if DesktopWindow.current().contains(where: { ($0.id == id || id == nil) && $0.matches(window, frame: frame) }) {
+                return true
+            }
             guard attempt < 4, window.element.frame?.matches(frame) == true else { break }
             Thread.sleep(forTimeInterval: 0.012)
         }
         return false
-    }
-
-    private func onDesktop(_ pid: pid_t, frame: CGRect) -> Bool {
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        guard let entries = list as? [[String: Any]] else { return false }
-        return entries.contains { entry in
-            guard entry[kCGWindowOwnerPID as String] as? pid_t == pid,
-                  entry[kCGWindowLayer as String] as? Int == 0,
-                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
-            return frame.matches(rect, tolerance: 2)
-        }
     }
 
     private func write(_ element: AXUIElement, frame: CGRect) -> CGRect? {
@@ -250,10 +241,13 @@ actor WindowService {
         }
     }
 
-    private func validate(_ snapshot: Snapshot) throws {
+    func validate(_ snapshot: Snapshot, id: CGWindowID? = nil) throws {
+        let app = NSRunningApplication(processIdentifier: snapshot.window.pid)
+        guard let app else { throw WindowProblem.unavailable }
+        guard WindowAccess.current().permits(app.bundleIdentifier) else { throw WindowProblem.permission }
         try check(snapshot.window.element)
-        guard let current = snapshot.window.element.frame, current.matches(snapshot.frame) else { throw WindowProblem.changed }
-        guard isVisible(snapshot.window, frame: current) else { throw WindowProblem.offSpace }
+        guard let current = snapshot.window.element.frame, current.matches(snapshot.frame, tolerance: 0) else { throw WindowProblem.changed }
+        guard isVisible(snapshot.window, frame: current, id: id) else { throw WindowProblem.offSpace }
     }
 
     func apply(_ request: Adjustment) throws -> [Placement] {
@@ -261,15 +255,20 @@ actor WindowService {
         guard first.window != second.window, let pair = split.tile.pair else { throw WindowProblem.unavailable }
         try validate(first)
         try validate(second)
+        let desktop = DesktopWindow.current()
+        let firstID = desktop.uniqueID(for: first)
+        let secondID = desktop.uniqueID(for: second)
         var firstResult: Placement?
         var secondResult: Placement?
         var touchedSecond = false
         do {
-            let a = try move(first, to: split.first, tile: split.tile, display: request.display)
+            var a = try move(first, to: split.first, tile: split.tile, display: request.display)
+            a.desktopID = firstID
             firstResult = a
-            try validate(second)
+            try validate(second, id: secondID)
             touchedSecond = true
-            let b = try move(second, to: split.second, tile: pair, display: request.display)
+            var b = try move(second, to: split.second, tile: pair, display: request.display)
+            b.desktopID = secondID
             secondResult = b
             guard first.window.element.frame?.matches(a.after) == true,
                   second.window.element.frame?.matches(b.after) == true else { throw WindowProblem.changed }
@@ -296,7 +295,7 @@ actor WindowService {
         for placement in placements.reversed() {
             do {
                 let target = Snapshot(window: placement.before.window, frame: placement.after)
-                try validate(target)
+                try validate(target, id: placement.desktopID)
                 try restore(placement.before, ifUnchanged: placement.after)
             } catch { failures.append(error as? WindowProblem ?? .restore) }
         }

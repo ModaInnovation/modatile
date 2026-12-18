@@ -47,6 +47,8 @@ modaTile follows the order of **Preferred Languages** in **System Settings → G
 | Place a window | Hold ⇧ before you start dragging or press it as you drag. The panel follows the pointer between displays. Release the mouse over a zone. |
 | Move freely | Release ⇧ while you keep dragging. |
 | Choose a layout | Press ⌃⌥T to open the panel on the active window’s display. Use the arrow keys and press Return, or click a zone. |
+| Compare two windows | In the layout panel, press Tab or click **Pair with window**. Use ↑ and ↓ to choose a reference window and ← and → to change the split. Press Return to apply. |
+| End a comparison | Press ⌃⌥Z or choose **End comparison** in the menu bar. Windows you moved manually stay where you put them. |
 | Cancel | Press Esc or release the mouse outside the zones to return the window to its original position. |
 | Undo | Press ⌃⌥Z or choose **Undo last placement** in the menu bar. If you moved the window manually afterward, modaTile keeps its new position. |
 
@@ -54,7 +56,13 @@ Choose from 13 positions across **Halves**, **Wide left**, **Wide right**, **Sta
 
 A blue dot suggests a complementary zone when the second window has fit that size. For unknown sizes, select a zone to try it. If an app's minimum size would close the gap, modaTile puts the second window back and offers a preview of an adjusted split. Confirm to resize both windows, or press Esc to cancel. If the windows need more width, try stacking them. ⌃⌥Z undoes a confirmed adjustment for both windows.
 
-Open **Settings** from the menu bar to change the drag modifier, adjust window spacing from 0 to 32 points, set global shortcuts or launch at login. modaTile draws previews locally and uses the macOS Accessibility API to read and set window positions and sizes.
+### Compare two windows
+
+Start in the window you want to type in. The picker lists eligible windows on the same display and desktop, including separate documents in one app. Hover over a row to outline the original window. For matching or missing titles, choose **Identify…** and click the original window. The blue preview is your main window and teal is the reference. Press Tab to return to single-window layouts or Esc to cancel.
+
+After confirmation, modaTile checks the actual sizes, tries one correction if needed and returns focus to the main window. A change of orientation asks for confirmation. The latest placement replaces the previous undo record. Undo skips closed, unavailable or manually adjusted windows.
+
+Open **Settings** from the menu bar to change the drag modifier, adjust window spacing from 0 to 32 points, set global shortcuts or launch at login. modaTile uses macOS Accessibility to read and set window positions and sizes. It reads window titles locally when you open the comparison picker. Screen recording access is unnecessary.
 
 ## Updates
 

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 @MainActor
 private let accent = NSColor(srgbRed: 0x51/255, green: 0x5A/255, blue: 0xDD/255, alpha: 1)
@@ -114,7 +115,13 @@ final class Palette: FloatingPanel {
     private let view = PaletteView()
     private let outline = FloatingPanel()
     private let companion = FloatingPanel()
+    private let sourceOutline = FloatingPanel()
+    private let compare = NSButton()
+    private var picker: PairPicker?
+    private var pickingOriginal = false
     private var adjustment: Adjustment?
+    var onCompare: ((Tile) -> Void)?
+    var onPick: ((CGPoint, PairPicker) -> Void)?
     var onAdjust: ((Adjustment) -> Void)?
     private(set) var screenInfo: Display?
     private(set) var dragging = false
@@ -127,16 +134,27 @@ final class Palette: FloatingPanel {
     override init() {
         super.init()
         hasShadow = true
+        compare.target = self
+        compare.action = #selector(beginComparison)
+        compare.isBordered = false
+        compare.bezelStyle = .inline
+        compare.font = .systemFont(ofSize: 13, weight: .medium)
+        compare.contentTintColor = accent
+        compare.image = NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: nil)
+        compare.imagePosition = .imageLeading
+        view.addSubview(compare)
         refreshLanguage()
         contentView = view
         acceptsMouseMovedEvents = true
         view.hover = { [weak self] tile in
             guard let self, !self.dragging else { return }
-            self.highlight(tile)
+            if let tile { self.highlight(tile) }
         }
         view.choose = { [weak self] tile in self?.onSelect?(tile) }
         configure(outline, color: accent)
-        configure(companion, color: NSColor.systemTeal)
+        configure(companion, color: NSColor(srgbRed: 0.04, green: 0.49, blue: 0.49, alpha: 1))
+        configure(sourceOutline, color: .labelColor)
+        sourceOutline.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
     }
 
     private func configure(_ outline: FloatingPanel, color: NSColor) {
@@ -154,6 +172,7 @@ final class Palette: FloatingPanel {
 
     func refreshLanguage() {
         title = Action.layout.title
+        compare.title = tr("  与窗口并排　⇥", "  Pair with window　⇥")
         view.needsDisplay = true
     }
 
@@ -162,10 +181,18 @@ final class Palette: FloatingPanel {
         self.dragging = dragging
         self.gap = gap
         ignoresMouseEvents = dragging
+        picker = nil
+        companion.orderOut(nil)
+        sourceOutline.orderOut(nil)
         contentView = view
         view.portrait = display.visible.height > display.visible.width
         let geometry = PaletteGeometry(width: min(588, display.visible.width - 12))
-        setFrame(display.panelFrame(near: point, size: geometry.size), display: true)
+        var size = geometry.size
+        if !dragging { size.height += 34 }
+        setFrame(display.panelFrame(near: point, size: size), display: true)
+        compare.isHidden = dragging
+        let buttonWidth = min(194, size.width - 24)
+        compare.frame = CGRect(x: (size.width - buttonWidth) / 2, y: 99, width: buttonWidth, height: 32)
         view.suggestion = suggestion
         view.selected = nil
         outline.orderOut(nil)
@@ -176,6 +203,87 @@ final class Palette: FloatingPanel {
             makeKeyAndOrderFront(nil)
             highlight(suggestion ?? (view.portrait ? .top : .left))
         }
+    }
+
+    @objc private func beginComparison() {
+        guard picker == nil, adjustment == nil, !dragging else { return }
+        onCompare?(view.selected ?? (view.portrait ? .top : .left))
+    }
+
+    func loading(_ busy: Bool) {
+        compare.isEnabled = !busy
+        if busy { compare.title = tr("  正在查找窗口…", "  Finding windows…") }
+        else { refreshLanguage() }
+    }
+
+    func showPicker(_ picker: PairPicker) {
+        self.picker = picker
+        screenInfo = picker.display
+        pickingOriginal = false
+        hasShadow = true
+        let display = picker.display
+        picker.onPreview = { [weak self] split in
+            if let split { self?.preview(split, on: display) }
+            else { self?.outline.orderOut(nil); self?.companion.orderOut(nil) }
+        }
+        picker.onOutline = { [weak self] frame in
+            guard let self else { return }
+            guard let frame else { self.sourceOutline.orderOut(nil); return }
+            self.sourceOutline.setFrame(display.flipped(frame), display: false)
+            self.sourceOutline.orderFrontRegardless()
+        }
+        picker.onIdentify = { [weak self] in self?.identify() }
+        picker.onBack = { [weak self] in
+            guard let self else { return }
+            self.present(on: display, near: NSEvent.mouseLocation, dragging: false, gap: self.gap, suggestion: nil)
+        }
+        let height = CGFloat(173 + min(5, picker.list.others.count) * 42)
+        let size = CGSize(width: min(478, display.visible.width - 12), height: min(height, display.visible.height - 12))
+        let host = NSHostingView(rootView: PairPickerView(picker: picker))
+        host.sizingOptions = []
+        setFrame(display.panelFrame(near: NSEvent.mouseLocation, size: size), display: false)
+        contentView = host
+        picker.onPreview?(picker.split)
+        makeKeyAndOrderFront(nil)
+    }
+
+    private func identify() {
+        guard let picker else { return }
+        pickingOriginal = true
+        outline.orderOut(nil)
+        companion.orderOut(nil)
+        sourceOutline.orderOut(nil)
+        hasShadow = false
+        let frame = picker.display.visible
+        setFrame(frame, display: false)
+        let overlay = NSView(frame: CGRect(origin: .zero, size: frame.size))
+        overlay.wantsLayer = true
+        overlay.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.03).cgColor
+        let label = NSTextField(labelWithString: tr("点选要对照的窗口", "Click the reference window"))
+        label.font = .systemFont(ofSize: 15, weight: .semibold)
+        label.alignment = .center
+        label.backgroundColor = .white
+        label.drawsBackground = true
+        label.frame = CGRect(x: frame.width / 2 - 125, y: frame.height - 56, width: 250, height: 26)
+        overlay.addSubview(label)
+        contentView = overlay
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if pickingOriginal, event.type == .leftMouseDown, let picker {
+            let point = convertPoint(toScreen: event.locationInWindow)
+            screenInfo = nil
+            orderOut(nil)
+            onPick?(CGPoint(x: point.x, y: picker.display.primaryTop - point.y), picker)
+            return
+        }
+        if event.type == .keyDown {
+            if event.keyCode == 53 { onCancel?(); return }
+            if pickingOriginal { return }
+            if let picker { picker.handle(event.keyCode); return }
+            if event.keyCode == 48 { beginComparison(); return }
+        }
+        super.sendEvent(event)
     }
 
     func preview(_ split: Split, on display: Display) {
@@ -266,8 +374,14 @@ final class Palette: FloatingPanel {
     func dismiss() {
         screenInfo = nil
         adjustment = nil
+        picker = nil
+        hasShadow = true
+        pickingOriginal = false
+        loading(false)
+        sourceOutline.orderOut(nil)
         companion.orderOut(nil)
         outline.orderOut(nil)
         orderOut(nil)
+        contentView = view
     }
 }

@@ -143,8 +143,9 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             item.isEnabled = enabled
         }
         func title(_ action: Action) -> String {
-            guard let combo = shortcuts.bindings[action], !shortcuts.failed.contains(action) else { return action.title }
-            return action.title + "　" + combo.display
+            let name = action == .undo && placement.comparing ? tr("结束对照", "End comparison") : action.title
+            guard let combo = shortcuts.bindings[action], !shortcuts.failed.contains(action) else { return name }
+            return name + "　" + combo.display
         }
         add(title(.layout), "rectangle.split.2x1", #selector(chooseLayout))
         add(title(.undo), "arrow.uturn.backward", #selector(undoLayout), enabled: placement.canUndo)

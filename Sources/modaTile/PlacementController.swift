@@ -47,6 +47,8 @@ final class PlacementController {
     private var escapeMonitor: Any?
     private var timer: Timer?
     private var keyboardTarget: Snapshot?
+    private var lookup: Task<Void, Never>?
+    private(set) var comparing = false
     private var generation = 0
     private var applying = false
     private var history: [Placement] = []
@@ -58,7 +60,8 @@ final class PlacementController {
     var canUndo: Bool { !history.isEmpty && !applying }
 
     init() {
-        panel.onAdjust = { [weak self] request in self?.adjust(request) }
+        panel.onCompare = { [weak self] in self?.compare(tile: $0) }
+        panel.onPick = { [weak self] point, picker in self?.identify(at: point, picker: picker) }
         panel.onCancel = { [weak self] in self?.cancel() }
         panel.onSelect = { [weak self] tile in self?.confirm(tile) }
     }
@@ -82,6 +85,7 @@ final class PlacementController {
     }
 
     func refreshLanguage() {
+        cancel()
         panel.refreshLanguage()
         feedback.orderOut(nil)
     }
@@ -91,6 +95,8 @@ final class PlacementController {
     }
 
     func cancel() {
+        lookup?.cancel()
+        lookup = nil
         generation += 1
         keyboardTarget = nil
         drag = nil
@@ -115,7 +121,7 @@ final class PlacementController {
         guard !showing else { return }
         guard let app, app.processIdentifier != getpid() else { report(WindowProblem.unavailable); return }
         let current = generation
-        Task {
+        Task { [self] in
             do {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
                 guard current == generation, let screen = Display.containing(target.frame, in: Display.current()) else { return }
@@ -127,6 +133,48 @@ final class PlacementController {
                 panel.present(on: screen, near: anchor, dragging: false, gap: gap, suggestion: suggestion)
             } catch {
                 if current == generation { report(error, app: app) }
+            }
+        }
+    }
+
+    private func compare(tile: Tile) {
+        guard let target = keyboardTarget, let display = panel.screenInfo, lookup == nil else { return }
+        let current = generation
+        panel.loading(true)
+        lookup = Task { [self] in
+            defer {
+                if current == generation { lookup = nil; panel.loading(false) }
+            }
+            do {
+                let list = try await windows.candidates(for: target, on: display, screens: Display.current())
+                guard generation == current else { return }
+                guard !list.others.isEmpty else {
+                    feedback.show(tr("此桌面没有其他可排列的窗口，请检查 App 授权。",
+                                     "No other windows available on this desktop. Check app access."), on: display)
+                    return
+                }
+                let picker = PairPicker(list: list, display: display, gap: gap, tile: tile)
+                picker.onConfirm = { [weak self] in self?.adjust($0, compare: true) }
+                panel.showPicker(picker)
+            } catch {
+                if generation == current { report(error, on: display) }
+            }
+        }
+    }
+
+    private func identify(at point: CGPoint, picker: PairPicker) {
+        let current = generation
+        Task { [self] in
+            // 等窗口服务器移除点选层，再命中下方的真实窗口。
+            try? await Task.sleep(for: .milliseconds(50))
+            guard current == generation else { return }
+            let hit = await windows.underPointer(point, titleBarOnly: false)
+            guard current == generation else { return }
+            panel.showPicker(picker)
+            if let hit, let index = picker.list.others.firstIndex(where: { $0.snapshot.window == hit.window }) {
+                picker.select(index, identified: true)
+            } else {
+                feedback.show(tr("请点选列表中的另一扇普通窗口。", "Choose another window from the list."), on: picker.display)
             }
         }
     }
@@ -243,14 +291,14 @@ final class PlacementController {
         guard !applying else { return }
         let current = generation
         applying = true
-        Task {
+        Task { [self] in
             defer { applying = false }
             // 鼠标松开后先让原 App 结束系统拖移，再写入最终位置。
             if afterDrag { try? await Task.sleep(for: .milliseconds(45)) }
             guard generation == current, Display.current().contains(screen) else { return }
             do {
                 let result = try await windows.place(target, tile: tile, display: screen, gap: gap, pairedWith: pair, afterDrag: afterDrag)
-                if !result.after.matches(target.frame) { history = [result] }
+                if !result.after.matches(target.frame) { history = [result]; comparing = false }
                 let desired = tile.frame(in: screen.workArea, gap: gap)
                 if !result.after.matches(desired, tolerance: 3) {
                     feedback.show(tr("已按这个 App 支持的尺寸放置。", "Adjusted to the size allowed by this app."), on: screen)
@@ -258,23 +306,37 @@ final class PlacementController {
             } catch let request as Adjustment {
                 if current == generation {
                     feedback.orderOut(nil)
+                    panel.onAdjust = { [weak self] in self?.adjust($0) }
                     panel.ask(request)
                 }
             } catch { report(error, on: screen, drag: afterDrag) }
         }
     }
 
-    private func adjust(_ request: Adjustment) {
+    private func adjust(_ request: Adjustment, compare: Bool = false) {
         guard !applying, Display.current().contains(request.display) else { cancel(); return }
         cancel()
         let current = generation
         applying = true
-        Task {
+        Task { [self] in
             defer { applying = false }
             do {
-                history = try await windows.apply(request)
+                do {
+                    history = try await windows.apply(request)
+                } catch let revision as Adjustment where compare && request.split.tile == revision.split.tile {
+                    guard current == generation else { return }
+                    history = try await windows.apply(revision)
+                }
+                comparing = compare
+                if compare, generation == current {
+                    let focused = await windows.foreground(history)
+                    if !focused {
+                        feedback.show(tr("窗口已排好，请点按主窗继续输入。", "Windows placed. Click the main window to type."), on: request.display)
+                    }
+                }
             } catch let revised as Adjustment {
                 if generation == current && revised.split.tile.stacked != request.split.tile.stacked {
+                    panel.onAdjust = { [weak self] in self?.adjust($0, compare: compare) }
                     panel.ask(revised)
                 } else { report(WindowProblem.overlap) }
             } catch { report(error, on: request.display) }
@@ -285,20 +347,33 @@ final class PlacementController {
         guard !applying else { return }
         cancel()
         guard let latest = history.first else { report(WindowProblem.expired); return }
-        guard Display.current().contains(latest.display) else { report(WindowProblem.offSpace); return }
+        guard Display.current().contains(latest.display) else {
+            history = []
+            comparing = false
+            report(WindowProblem.offSpace)
+            return
+        }
         applying = true
-        Task {
+        Task { [self] in
             defer { applying = false }
             let failures = await windows.undo(history)
             history = []
-            if let failure = failures.first { report(failure) }
+            comparing = false
+            if !failures.isEmpty {
+                var messages = [String]()
+                for failure in failures {
+                    let message = failure == .unavailable ? tr("已跳过关闭或不可用的窗口。", "Skipped a closed or unavailable window.") : failure.localizedDescription
+                    if !messages.contains(message) { messages.append(message) }
+                }
+                feedback.show(messages.joined(separator: " "), on: latest.display)
+            }
         }
     }
 
     private func restore(_ target: Snapshot) {
         let current = generation
         applying = true
-        Task {
+        Task { [self] in
             defer { applying = false }
             let position = await windows.frame(of: target.window)
             try? await Task.sleep(for: .milliseconds(45))

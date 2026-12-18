@@ -7,8 +7,8 @@
     <key>CFBundleDisplayName</key><string>modaTile</string>
     <key>CFBundleExecutable</key><string>modaTile</string>
     <key>CFBundleIconFile</key><string>modaTile.icns</string>
-    <key>CFBundleVersion</key><string>3</string>
-    <key>CFBundleShortVersionString</key><string>0.2.0</string>
+    <key>CFBundleVersion</key><string>4</string>
+    <key>CFBundleShortVersionString</key><string>0.3.0</string>
     <key>SUFeedURL</key><string>https://github.com/ModaInnovation/modatile/releases/latest/download/appcast.xml</string>
     <key>SUPublicEDKey</key><string>7+FebGJLlGPpIkuJSF42hZx1voEnMIWZSERW8PogYBw=</string>
     <key>SURequireSignedFeed</key><true/>
