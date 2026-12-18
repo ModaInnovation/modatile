@@ -125,7 +125,7 @@ final class Palette: FloatingPanel {
     override init() {
         super.init()
         hasShadow = true
-        title = tr("选择窗口布局", "Choose layout")
+        refreshLanguage()
         contentView = view
         acceptsMouseMovedEvents = true
         view.hover = { [weak self] tile in
@@ -143,6 +143,11 @@ final class Palette: FloatingPanel {
         preview.layer?.backgroundColor = accent.withAlphaComponent(0.18).cgColor
         outline.contentView = preview
         outline.level = .init(rawValue: level.rawValue - 1)
+    }
+
+    func refreshLanguage() {
+        title = Action.layout.title
+        view.needsDisplay = true
     }
 
     func present(on display: Display, near point: CGPoint, dragging: Bool, gap: CGFloat, suggestion: Tile?) {

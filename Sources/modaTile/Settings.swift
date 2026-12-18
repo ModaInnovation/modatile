@@ -3,6 +3,7 @@ import ServiceManagement
 import SwiftUI
 
 final class SettingsWindow: NSWindow {
+    static var localizedTitle: String { tr("modaTile 设置", "modaTile Settings") }
     private static let width: CGFloat = 656
     private unowned let controller: TileController
 
@@ -11,7 +12,7 @@ final class SettingsWindow: NSWindow {
         let initial = CGSize(width: Self.width, height: 610)
         super.init(contentRect: CGRect(origin: .zero, size: initial),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
-        title = tr("modaTile 设置", "modaTile Settings")
+        title = Self.localizedTitle
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         titlebarSeparatorStyle = .none
@@ -105,6 +106,7 @@ private struct SettingsView: View {
             .transition(reducedMotion ? .identity : .opacity)
         }
         .animation(reducedMotion ? nil : .easeOut(duration: 0.15), value: app.page)
+        .environment(\.locale, Locale(identifier: AppLocale.shared.language.rawValue))
         .background(Theme.canvas).foregroundStyle(Theme.ink)
         .tint(Theme.tint).preferredColorScheme(.light).ignoresSafeArea()
         .onChange(of: app.page) { app.shortcuts.cancel() }
@@ -189,7 +191,8 @@ private struct GeneralSettings: View {
                         .position(x: frame.midX, y: frame.midY)
                         .animation(reducedMotion ? nil : .easeOut(duration: 0.15), value: tile)
                 }
-                DemoPalette(tile: $tile).frame(width: 494, height: 106).scaleEffect(0.86, anchor: .bottom)
+                DemoPalette(tile: $tile).id(AppLocale.shared.language)
+                    .frame(width: 494, height: 106).scaleEffect(0.86, anchor: .bottom)
                     .shadow(color: .black.opacity(0.18), radius: 12, y: 3).padding(.bottom, 12)
             }
             .frame(height: 251).clipShape(RoundedRectangle(cornerRadius: 15))
@@ -220,7 +223,7 @@ private struct GeneralSettings: View {
                     }.labelsHidden().frame(width: 150)
                 }
                 Divider()
-                SettingRow(tr("窗口间距", "Window spacing"), "rectangle.split.2x1", value: "\(app.gap) pt") {
+                SettingRow(tr("窗口间距", "Window spacing"), "rectangle.split.2x1", value: tr("\(app.gap) 点", "\(app.gap) pt")) {
                     Slider(value: Binding(get: { Double(app.gap) }, set: { app.gap = Int($0) }), in: 0...32, step: 1)
                         .frame(width: 145).accessibilityLabel(tr("窗口间距", "Window spacing"))
                 }

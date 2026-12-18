@@ -1,10 +1,5 @@
 import AppKit
 
-private let chinese = Bundle.preferredLocalizations(from: ["en", "zh-Hans"],
-    forPreferences: Locale.preferredLanguages).first == "zh-Hans"
-
-func tr(_ zh: String, _ en: String) -> String { chinese ? zh : en }
-
 enum Tile: Int, CaseIterable {
     case left, right, wideLeft, narrowRight, narrowLeft, wideRight
     case topLeft, topRight, bottomLeft, bottomRight, fill

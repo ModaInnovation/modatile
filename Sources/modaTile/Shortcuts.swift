@@ -30,7 +30,9 @@ struct KeyCombo: Codable, Equatable {
         for (mask, symbol) in [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")] {
             if modifiers & UInt32(mask) != 0 { result.append(symbol) }
         }
-        return result + [name]
+        // 旧版本可能保存了录制时的「空格」或 Space，显示时按当前语言取名。
+        let key = code == UInt32(kVK_Space) ? tr("空格", "Space") : name
+        return result + [key]
     }
 
     static func read(_ event: NSEvent) throws -> KeyCombo {
@@ -40,7 +42,7 @@ struct KeyCombo: Codable, Equatable {
             kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
         ]
         let special = [
-            kVK_Space: tr("空格", "Space"), kVK_Return: "↩", kVK_Tab: "⇥", kVK_LeftArrow: "←", kVK_RightArrow: "→",
+            kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_LeftArrow: "←", kVK_RightArrow: "→",
             kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟",
         ]
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])

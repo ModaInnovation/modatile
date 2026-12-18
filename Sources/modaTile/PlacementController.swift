@@ -78,6 +78,11 @@ final class PlacementController {
         mouseMonitor = nil
     }
 
+    func refreshLanguage() {
+        panel.refreshLanguage()
+        feedback.orderOut(nil)
+    }
+
     func screenChanged() {
         cancel()
         if let last, !Display.current().contains(last.display) { self.last = nil }

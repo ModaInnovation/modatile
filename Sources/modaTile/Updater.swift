@@ -20,7 +20,9 @@ final class UpdateCenter: NSObject, ObservableObject, SPUUpdaterDelegate, SPUUse
     @Published private(set) var canCheck = false
     @Published private(set) var lastCheck: Date?
     @Published private(set) var automatic = false
-    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? tr("开发版", "Development")
+    var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? tr("开发版", "Development")
+    }
 
     var availableVersion: String? {
         if case .available(let version) = phase { return version }
@@ -155,6 +157,7 @@ final class UpdateCenter: NSObject, ObservableObject, SPUUpdaterDelegate, SPUUse
 
 struct UpdatePreferences: View {
     @ObservedObject var center = UpdateCenter.shared
+    @Environment(\.locale) private var locale
 
     var body: some View {
         VStack(spacing: 0) {
@@ -191,7 +194,8 @@ struct UpdatePreferences: View {
         switch center.phase {
         case .idle:
             if let last = center.lastCheck {
-                Text(tr("上次检测　", "Last checked  ") + last.formatted(date: .abbreviated, time: .shortened))
+                let style = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale)
+                Text(tr("上次检测　", "Last checked  ") + last.formatted(style))
             }
         case .checking: Text(tr("正在检测更新…", "Checking for updates…"))
         case .current: Label(tr("已是最新版本", "Up to date"), systemImage: "checkmark.circle.fill").foregroundStyle(Theme.success)

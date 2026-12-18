@@ -1,59 +1,87 @@
-<img src="Resources/modaTile.png" width="104" alt="modaTile 应用图标">
+<h1 align="center">
+  <img src="Resources/modaTile.png" width="80" alt=""><br>
+  modaTile
+</h1>
 
-# modaTile
+<p align="center">
+  <strong>Native window tiling for Mac</strong><br>
+  Apple silicon · macOS 15 or later · Free and open source
+</p>
 
-按住 **⇧** 拖动窗口标题栏，把指针移到布局面板中的小格上。看到落位预览后松开鼠标，窗口就会移到选中的位置。
+<p align="center">
+  <a href="https://github.com/ModaInnovation/modatile/releases/latest"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/ModaInnovation/modatile/actions/workflows/macos.yml">Build history</a> ·
+  <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
+</p>
 
-[下载最新版](https://github.com/ModaInnovation/modatile/releases/latest) · [构建记录](https://github.com/ModaInnovation/modatile/actions/workflows/macos.yml)
+Hold <kbd>Shift</kbd> and drag a window by its title bar. Move the pointer over a zone in the layout panel to preview the new position, then release the mouse. Try placing your browser in the left two-thirds of the screen. When you drag Notes, a blue dot suggests the remaining third on the right.
 
-modaTile 是一款免费的原生 Mac 菜单栏工具，适用于配备 Apple 芯片、运行 macOS 15 或更高版本的 Mac。界面支持简体中文和英文，跟随系统语言。
+<p align="center">
+  <img src="Docs/layouts-en.webp" width="560" alt="modaTile showing a window in the left two-thirds of a display and the five available layouts.">
+</p>
 
-## 安装和授权
+[Install](#installation) · [Controls](#controls) · [Updates](#updates) · [Build from source](#build-from-source)
 
-打开 DMG，将 modaTile 拖入「应用程序」并启动。当前版本使用项目专用自签名证书，尚未通过 Apple 公证。若系统拦截首次启动，可在「系统设置 → 隐私与安全性」中确认「仍要打开」。
+## Installation
 
-在设置页中移动指针可以试选布局。控制其他 App 的窗口需要系统授权，点击「打开系统设置」并按界面指引操作。
+1. [Download the latest DMG](https://github.com/ModaInnovation/modatile/releases/latest), open it and drag **modaTile** to **Applications**.
+2. Open modaTile from **Applications**. The current release is self-signed and has not been notarized by Apple. If macOS blocks the first launch, go to **System Settings → Privacy & Security** and choose **Open Anyway** for modaTile.
+3. In **Settings → Layouts**, move the pointer over the sample layouts to try them. Choose **Open System Settings** to allow modaTile to move and resize windows in other apps.
 
-- macOS 27.3 及以上，进入「系统与 App 保护覆盖」，点「＋」添加 modaTile。可选择允许控制的 App，也可在了解权限范围后选择「覆盖系统保护」允许控制所有 App。
-- macOS 27.0 至 27.2，进入「设备控制和数据访问」。较早版本进入「辅助功能」。开启 modaTile 后回到设置页，必要时按系统提示重新启动应用。
+The permission appears under **Privacy & Security**. Its name depends on your macOS version.
 
-## 常用操作
-
-| 操作 | 用法 |
+| macOS | Where to grant access |
 | --- | --- |
-| 拖动布局 | 按住 ⇧ 拖动标题栏，或在拖动途中按住 ⇧。指针移到其他屏幕时，布局面板跟到该屏。 |
-| 自由拖动 | 先松开 ⇧，继续移动窗口。 |
-| 键盘布局 | 按 ⌃⌥T，在当前窗口所在的屏幕上用方向键选择，按回车确认。也可直接点选小格。 |
-| 取消 | 按 Esc。拖动过程中在小格之外松开鼠标也会尝试恢复原位。 |
-| 撤销 | 按 ⌃⌥Z 或在菜单栏选择「撤销上次布局」。手动移走窗口后会保留新位置。 |
+| 27.3 or later | Open **System & App Protection Overrides** and click **+** to add modaTile. Select the apps you want to arrange or review the option to allow access to all apps. |
+| 27.0 to 27.2 | Open **Device Control & Data Access** and enable modaTile. |
+| Earlier versions | Open **Accessibility** and enable modaTile. |
 
-对半、左宽、右宽、四角和填满共提供 11 个位置。刚放好半屏或宽窄分区的窗口时，在同一屏幕上布置另一个窗口，蓝点会提示可配对的区域。窗口间距可调为 0 至 32 点。App 自身的最小尺寸和调整步长可能影响最终大小。请先退出全屏再排列窗口。
+Reopen modaTile if prompted. You can find it in the menu bar.
 
-从菜单栏打开设置，可更改拖动修饰键、录制快捷键和设置登录时启动。预览在本机绘制，应用使用辅助功能接口读写窗口位置和尺寸。
+modaTile follows the order of **Preferred Languages** in **System Settings → General → Language & Region**. It uses the first Chinese or English entry it finds. All Chinese variants use Simplified Chinese. If neither language is listed, modaTile uses English.
 
-## 软件更新
+## Controls
 
-Sparkle 默认每天检测更新。也可在菜单栏或「设置 → 更新」点击「检测更新」。有新版本时选择「安装并重启」，应用会验证更新签名并安装。
+| Action | How to use it |
+| --- | --- |
+| Place a window | Hold ⇧ before you start dragging or press it as you drag. The panel follows the pointer between displays. Release the mouse over a zone. |
+| Move freely | Release ⇧ while you keep dragging. |
+| Choose a layout | Press ⌃⌥T to open the panel on the active window’s display. Use the arrow keys and press Return, or click a zone. |
+| Cancel | Press Esc or release the mouse outside the zones to return the window to its original position. |
+| Undo | Press ⌃⌥Z or choose **Undo last placement** in the menu bar. If you moved the window manually afterward, modaTile keeps its new position. |
 
-## 本机开发
+Choose from 11 positions across **Halves**, **Wide left**, **Wide right**, **Quarters** and **Fill**. When you place a second window on the same display, a blue dot suggests where to place it. Exit full screen before tiling. Some apps enforce a minimum size or resize in fixed increments.
 
-使用 Swift、AppKit、SwiftUI 和 Sparkle 2.11.0。需要 Apple 芯片 Mac 和带 macOS 26 SDK 的 Xcode 26.3 或更新的开发工具。
+Open **Settings** from the menu bar to change the drag modifier, adjust window spacing from 0 to 32 points, set global shortcuts or launch at login. modaTile draws previews locally and uses the macOS Accessibility API to read and set window positions and sizes.
+
+## Updates
+
+Sparkle checks for updates daily by default. Choose **Check for Updates…** in the menu bar or **Check for updates** in **Settings → Updates**. When an update is available, choose **Install and relaunch**. Sparkle verifies the signature before installation.
+
+## Build from source
+
+modaTile uses Swift, AppKit, SwiftUI and Sparkle 2.11.0. Use an Apple silicon Mac with Xcode 26.3 or newer and the macOS 26 SDK or later.
 
 ```bash
+git clone https://github.com/ModaInnovation/modatile.git
+cd modatile
 bash Tests/run.sh
 ./setup-signing.sh
 ./build.sh
 ```
 
-测试与打包脚本会下载并校验 Sparkle。首次构建执行签名初始化，后续直接运行构建脚本。签名材料默认保存在 `~/agent-output/secrets/modaTile/build`，应用和 DMG 位于 `~/agent-output/apps/modaTile`。可通过 `MODATILE_SIGNING_DIR` 和 `MODATILE_OUTPUT_DIR` 覆盖路径。
+The build and test scripts download Sparkle on first use and verify its SHA-256 checksum. Run `./setup-signing.sh` once to create a local signing identity. For subsequent builds, run `./build.sh`. The signing files go to `~/agent-output/secrets/modaTile/build` and the app and DMG go to `~/agent-output/apps/modaTile`. Override these paths with `MODATILE_SIGNING_DIR` and `MODATILE_OUTPUT_DIR`.
 
-## 发布
+<details>
+<summary>Signing and release workflow for maintainers</summary>
 
-GitHub Actions 对分支推送和 PR 并行运行测试和编译，用临时证书和更新密钥演练签名、DMG、首发、升级、清单防篡改和版本回退保护。main 的验证产物保留 7 天。手动运行 macOS 工作流也可演练打包。
+The [macOS workflow](.github/workflows/macos.yml) runs tests and compiles the app in parallel on branch pushes and pull requests. It uses temporary signing keys to verify the DMG, first release, upgrades, feed integrity and rollback protection. Successful pushes to `main` retain the unsigned executable for seven days. You can also run the workflow manually to rehearse packaging.
 
-在通过检查的 main 提交上推送递增的 `v主版本.次版本.修订号` 标签。工作流核对仓库和提交，按 SHA-256 校验同一提交的主分支产物，未命中则重新测试编译。首版版本取自 Resources/Info.plist，后续由标签和已验签的上一版 appcast.xml 确定版本与构建号。应用签名后，用独立 Ed25519 密钥签署 DMG 和更新清单。上传到 GitHub Release 草稿并比对文件摘要后公开。
+Push an increasing `vMAJOR.MINOR.PATCH` tag on a commit that passed CI on `main`. The release job checks the repository, commit and SHA-256 digest before reusing the artifact. It reruns tests and compilation if needed. The first release takes its version from `Resources/Info.plist`. Later releases use the tag and increment the build number from the previous signed `appcast.xml`. The workflow signs the app, uses a separate Ed25519 key to sign the DMG and feed, and verifies both checksums on the GitHub draft before publication.
 
-`macos-release` 环境限定版本标签，使用环境密钥 `MODATILE_KEYCHAIN_BASE64`、`MODATILE_KEYCHAIN_PASSWORD` 和 `SPARKLE_PRIVATE_KEY`。独立发行需要配置自己的仓库 ID、Bundle ID、签名证书指纹、Sparkle 公钥、更新地址和对应的发布测试。
+The `macos-release` environment is restricted to release tags and uses `MODATILE_KEYCHAIN_BASE64`, `MODATILE_KEYCHAIN_PASSWORD` and `SPARKLE_PRIVATE_KEY`. Independent distributions need their own repository ID, bundle identifier, certificate fingerprint, Sparkle public key, feed URL and matching release tests.
+
+</details>
 
 ## License
 

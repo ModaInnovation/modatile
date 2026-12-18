@@ -62,6 +62,8 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         status = item
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshLanguage),
+            name: NSLocale.currentLocaleDidChangeNotification, object: nil)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.didWakeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
@@ -85,7 +87,16 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     func windowWillClose(_ notification: Notification) { shortcuts.cancel() }
     func windowDidResignKey(_ notification: Notification) { shortcuts.cancel() }
 
+    @objc private func refreshLanguage() {
+        guard AppLocale.shared.refresh() else { return }
+        settings?.title = SettingsWindow.localizedTitle
+        placement.refreshLanguage()
+        shortcuts.message = ""
+        message = ""
+    }
+
     func refresh() {
+        refreshLanguage()
         access = WindowAccess.current()
         login = SMAppService.mainApp.status
         message = ""
