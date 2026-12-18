@@ -1,0 +1,150 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+@MainActor
+final class TileController: NSObject, ObservableObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    let shortcuts = Shortcuts()
+    private let placement = PlacementController()
+    private var status: NSStatusItem?
+    private var settings: SettingsWindow?
+    private var menuApp: NSRunningApplication?
+    @Published var page: SettingsPage = .general
+    @Published private(set) var access = WindowAccess.current()
+    @Published private(set) var login = SMAppService.mainApp.status
+    @Published var message = ""
+    @Published var trigger = Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .shift {
+        didSet {
+            UserDefaults.standard.set(trigger.rawValue, forKey: "trigger")
+            placement.trigger = trigger
+        }
+    }
+    @Published var gap = min(32, max(0, UserDefaults.standard.object(forKey: "gap") as? Int ?? 10)) {
+        didSet {
+            UserDefaults.standard.set(gap, forKey: "gap")
+            placement.gap = CGFloat(gap)
+        }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        placement.trigger = trigger
+        placement.gap = CGFloat(gap)
+        placement.needsAccess = { [weak self] in
+            self?.page = .general
+            self?.showSettings()
+            self?.message = tr("请将目标 App 加入授权范围。", "Allow access to the app you want to arrange.")
+        }
+        shortcuts.perform = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .layout: placement.choose(for: NSWorkspace.shared.frontmostApplication)
+            case .undo: placement.undo()
+            }
+        }
+        shortcuts.start()
+        placement.start()
+        UpdateCenter.shared.start()
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let icon = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: CGRect(x: 1, y: 2, width: 8, height: 14), xRadius: 2.5, yRadius: 2.5).fill()
+            for y in [2, 10] { NSBezierPath(ovalIn: CGRect(x: 11, y: y, width: 6, height: 6)).fill() }
+            return true
+        }
+        icon.isTemplate = true
+        item.button?.image = icon
+        item.button?.toolTip = "modaTile"
+        item.button?.setAccessibilityLabel("modaTile")
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = self
+        item.menu = menu
+        status = item
+        NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.didWakeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        if login != .enabled || access == .basic { showSettings() }
+    }
+
+    @objc private func displayChanged() { placement.screenChanged() }
+    @objc private func spaceChanged() { placement.cancel() }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        placement.stop()
+        shortcuts.stop()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return true
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { refresh() }
+    func windowWillClose(_ notification: Notification) { shortcuts.cancel() }
+    func windowDidResignKey(_ notification: Notification) { shortcuts.cancel() }
+
+    func refresh() {
+        access = WindowAccess.current()
+        login = SMAppService.mainApp.status
+        message = ""
+    }
+
+    func setLogin(_ enabled: Bool) {
+        message = ""
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            message = tr("请将 modaTile 放入「应用程序」后重试。", "Move modaTile to Applications and try again.")
+        }
+        login = SMAppService.mainApp.status
+        if login == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+    }
+
+    @objc func showSettings() {
+        placement.cancel()
+        refresh()
+        if settings == nil {
+            settings = SettingsWindow(controller: self)
+            settings?.delegate = self
+        }
+        settings?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menuApp = NSWorkspace.shared.frontmostApplication
+        menu.removeAllItems()
+        func add(_ title: String, _ symbol: String, _ action: Selector, enabled: Bool = true) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.target = self
+            item.isEnabled = enabled
+        }
+        func title(_ action: Action) -> String {
+            guard let combo = shortcuts.bindings[action], !shortcuts.failed.contains(action) else { return action.title }
+            return action.title + "　" + combo.display
+        }
+        add(title(.layout), "rectangle.split.2x1", #selector(chooseLayout))
+        add(title(.undo), "arrow.uturn.backward", #selector(undoLayout), enabled: placement.canUndo)
+        menu.addItem(.separator())
+        add(tr("设置…", "Settings…"), "gearshape", #selector(showSettings))
+        if let version = UpdateCenter.shared.availableVersion {
+            add(tr("更新到 ", "Update to ") + version, "arrow.down.circle.fill", #selector(checkUpdates))
+        } else {
+            add(tr("检测更新…", "Check for Updates…"), "arrow.triangle.2.circlepath", #selector(checkUpdates))
+        }
+        menu.addItem(.separator())
+        add(tr("退出 modaTile", "Quit modaTile"), "power", #selector(quit))
+    }
+
+    @objc private func chooseLayout() { placement.choose(for: menuApp) }
+    @objc private func undoLayout() { placement.undo() }
+    @objc func checkUpdates() {
+        page = .updates
+        showSettings()
+        UpdateCenter.shared.check()
+    }
+    @objc func quit() { NSApp.terminate(nil) }
+}

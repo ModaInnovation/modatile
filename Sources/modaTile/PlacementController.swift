@@ -1,0 +1,270 @@
+import AppKit
+
+enum Trigger: String, CaseIterable {
+    case shift, control, command, off
+    var label: String {
+        switch self {
+        case .shift: "⇧ Shift"
+        case .control: "⌃ Control"
+        case .command: "⌘ Command"
+        case .off: tr("关闭", "Off")
+        }
+    }
+    var flag: NSEvent.ModifierFlags {
+        switch self {
+        case .shift: .shift
+        case .control: .control
+        case .command: .command
+        case .off: []
+        }
+    }
+    func held(_ flags: NSEvent.ModifierFlags) -> Bool {
+        self != .off && flags.intersection([.control, .option, .shift, .command]) == flag
+    }
+}
+
+@MainActor
+final class PlacementController {
+    private final class Drag {
+        let start: CGPoint
+        let original: Snapshot
+        var checking = false
+        var cancelled = false
+        var engaged = false
+        var anchor: CGPoint?
+
+        init(start: CGPoint, original: Snapshot) {
+            self.start = start
+            self.original = original
+        }
+    }
+
+    private let windows = WindowService()
+    private let panel = Palette()
+    private let feedback = Feedback()
+    private var drag: Drag?
+    private var mouseMonitor: Any?
+    private var escapeMonitor: Any?
+    private var timer: Timer?
+    private var keyboardTarget: Snapshot?
+    private var generation = 0
+    private var applying = false
+    private var last: Placement?
+    var needsAccess: (() -> Void)?
+    var gap: CGFloat = 10
+    var trigger: Trigger = .shift
+    var canUndo: Bool { last != nil && !applying }
+
+    init() {
+        panel.onCancel = { [weak self] in self?.cancel() }
+        panel.onSelect = { [weak self] tile in self?.confirm(tile) }
+    }
+
+    func start() {
+        guard mouseMonitor == nil else { return }
+        mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown]) { [weak self] event in
+            guard let self else { return }
+            switch event.type {
+            case .leftMouseDown: self.mouseDown(event)
+            case .leftMouseUp: self.mouseUp(at: self.location(of: event), flags: event.modifierFlags)
+            default: self.cancel()
+            }
+        }
+    }
+
+    func stop() {
+        cancel()
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+    }
+
+    func screenChanged() {
+        cancel()
+        if let last, !Display.current().contains(last.display) { self.last = nil }
+    }
+
+    func cancel() {
+        generation += 1
+        keyboardTarget = nil
+        drag = nil
+        timer?.invalidate()
+        timer = nil
+        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
+        escapeMonitor = nil
+        panel.dismiss()
+    }
+
+    private func report(_ error: Error, on display: Display? = nil) {
+        if let problem = error as? WindowProblem, problem == .permission { needsAccess?(); return }
+        feedback.show(error.localizedDescription, on: display)
+    }
+
+    func choose(for app: NSRunningApplication?) {
+        guard !applying else { return }
+        let showing = panel.isVisible
+        cancel()
+        guard !showing else { return }
+        guard let app, app.processIdentifier != getpid() else { report(WindowProblem.unavailable); return }
+        let current = generation
+        Task {
+            do {
+                let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+                guard current == generation, let screen = Display.containing(target.frame, in: Display.current()) else { return }
+                let suggestion = await windows.suggestion(last, for: target.window, on: screen, gap: gap)
+                guard current == generation else { return }
+                keyboardTarget = target
+                let mouse = NSEvent.mouseLocation
+                let anchor = screen.visible.contains(mouse) ? mouse : CGPoint(x: screen.visible.midX, y: screen.visible.midY)
+                panel.present(on: screen, near: anchor, dragging: false, gap: gap, suggestion: suggestion)
+            } catch {
+                if current == generation { report(error) }
+            }
+        }
+    }
+
+    private func confirm(_ tile: Tile) {
+        guard let target = keyboardTarget, let display = panel.screenInfo else { return }
+        let pair = panel.suggestion == tile ? last : nil
+        cancel()
+        apply(target, tile: tile, screen: display, afterDrag: false, pair: pair)
+    }
+
+    private func location(of event: NSEvent) -> CGPoint {
+        guard let top = NSScreen.screens.first?.frame.maxY, let point = event.cgEvent?.location else {
+            return NSEvent.mouseLocation
+        }
+        return CGPoint(x: point.x, y: top - point.y)
+    }
+
+    private func mouseDown(_ event: NSEvent) {
+        if panel.isVisible && !panel.dragging { cancel(); return }
+        cancel()
+        guard trigger != .off, !applying, AXIsProcessTrusted(), let top = NSScreen.screens.first?.frame.maxY else { return }
+        let start = location(of: event)
+        let current = generation
+        Task { [self] in
+            let point = CGPoint(x: start.x, y: top - start.y)
+            guard let target = await windows.underPointer(point), current == generation,
+                  NSEvent.pressedMouseButtons & 1 != 0 else { return }
+            drag = Drag(start: point, original: target)
+            // 只在按住标题栏时采样。系统拖动跟踪期间，AppKit 可能合并或省略鼠标事件。
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sample() }
+            }
+            self.timer = timer
+            RunLoop.main.add(timer, forMode: .common)
+            sample()
+        }
+    }
+
+    private func sample() {
+        guard let drag else { return }
+        let point = NSEvent.mouseLocation
+        let flags = NSEvent.modifierFlags
+        guard NSEvent.pressedMouseButtons & 1 != 0 else { mouseUp(at: point, flags: flags); return }
+        guard !drag.cancelled else { return }
+        guard trigger.held(flags) else {
+            if drag.engaged { panel.dismiss() }
+            drag.engaged = false
+            drag.anchor = nil
+            return
+        }
+        guard !drag.checking else { return }
+        let screens = Display.current()
+        guard let screen = screens.first(where: { $0.frame.contains(point) }) else { return }
+        if drag.engaged && panel.screenInfo == screen { panel.track(point); return }
+        if panel.screenInfo != screen { panel.dismiss() }
+        if drag.anchor == nil || drag.engaged { drag.anchor = point }
+        let pointer = CGPoint(x: point.x, y: screen.primaryTop - point.y)
+        guard hypot(pointer.x - drag.start.x, pointer.y - drag.start.y) >= 3 else { return }
+        drag.checking = true
+        Task { [self] in
+            defer { drag.checking = false }
+            if !drag.engaged {
+                do {
+                    let origin = DragOrigin(frame: drag.original.frame, point: drag.start)
+                    guard try await windows.isMoving(drag.original.window, from: origin, pointer: pointer), self.drag === drag else { return }
+                } catch {
+                    guard self.drag === drag else { return }
+                    cancel()
+                    report(error, on: screen)
+                    return
+                }
+            }
+            let suggestion = await windows.suggestion(last, for: drag.original.window, on: screen, gap: gap)
+            guard self.drag === drag, !drag.cancelled, trigger.held(NSEvent.modifierFlags),
+                  let anchor = drag.anchor, screen.frame.contains(NSEvent.mouseLocation) else { return }
+            drag.engaged = true
+            panel.present(on: screen, near: anchor, dragging: true, gap: gap, suggestion: suggestion)
+            if escapeMonitor == nil {
+                escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    guard event.keyCode == 53, let self, self.drag?.engaged == true else { return }
+                    self.drag?.cancelled = true
+                    self.panel.dismiss()
+                }
+            }
+        }
+    }
+
+    private func mouseUp(at point: CGPoint, flags: NSEvent.ModifierFlags) {
+        guard let drag else { return }
+        let screen = panel.screenInfo
+        let tile = panel.tile(at: point)
+        let pair = panel.suggestion == tile ? last : nil
+        cancel()
+        guard drag.engaged && (drag.cancelled || trigger.held(flags)) else { return }
+        if !drag.cancelled, let screen, let tile {
+            apply(drag.original, tile: tile, screen: screen, afterDrag: true, pair: pair)
+        } else {
+            restore(drag.original, expected: nil)
+        }
+    }
+
+    private func apply(_ target: Snapshot, tile: Tile, screen: Display, afterDrag: Bool, pair: Placement?) {
+        guard !applying else { return }
+        let current = generation
+        applying = true
+        Task {
+            defer { applying = false }
+            // 鼠标松开后先让原 App 结束系统拖移，再写入最终位置。
+            if afterDrag { try? await Task.sleep(for: .milliseconds(45)) }
+            guard generation == current, Display.current().contains(screen) else { return }
+            do {
+                let result = try await windows.place(target, tile: tile, display: screen, gap: gap, pairedWith: pair)
+                if !result.after.matches(target.frame) { last = result }
+                let desired = tile.frame(in: screen.workArea, gap: gap)
+                if !result.after.matches(desired, tolerance: 3) {
+                    feedback.show(tr("已按这个 App 支持的尺寸放置。", "Adjusted to the size allowed by this app."), on: screen)
+                }
+            } catch { report(error, on: screen) }
+        }
+    }
+
+    func undo() {
+        guard !applying else { return }
+        cancel()
+        guard let last else { report(WindowProblem.expired); return }
+        restore(last.before, expected: last.after)
+    }
+
+    private func restore(_ target: Snapshot, expected: CGRect?) {
+        let current = generation
+        applying = true
+        Task {
+            defer { applying = false }
+            var position = expected
+            if position == nil {
+                position = await windows.frame(of: target.window)
+                try? await Task.sleep(for: .milliseconds(45))
+            }
+            guard generation == current, let position else { return }
+            do {
+                try await windows.restore(target, ifUnchanged: position)
+                if expected != nil { last = nil }
+            } catch {
+                if expected != nil, let problem = error as? WindowProblem, problem == .changed || problem == .unavailable { last = nil }
+                report(error)
+            }
+        }
+    }
+}

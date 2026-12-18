@@ -1,0 +1,296 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+final class SettingsWindow: NSWindow {
+    private static let width: CGFloat = 656
+    private unowned let controller: TileController
+
+    init(controller: TileController) {
+        self.controller = controller
+        let initial = CGSize(width: Self.width, height: 610)
+        super.init(contentRect: CGRect(origin: .zero, size: initial),
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        title = tr("modaTile 设置", "modaTile Settings")
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        titlebarSeparatorStyle = .none
+        toolbarStyle = .unified
+        toolbar = NSToolbar(identifier: "modaTile.settings")
+        isMovableByWindowBackground = true
+        isReleasedWhenClosed = false
+        appearance = NSAppearance(named: .aqua)
+        backgroundColor = NSColor(Theme.canvas)
+        let host = NSHostingView(rootView: SettingsView(app: controller) { [weak self] height in
+            self?.resize(to: height)
+        })
+        host.safeAreaRegions = []
+        host.sizingOptions = []
+        contentView = host
+        center()
+    }
+
+    // 切页时保持标题栏和鼠标下的导航位置稳定。
+    private func resize(to height: CGFloat) {
+        let limit = (screen ?? NSScreen.main)?.visibleFrame ?? frame
+        let height = min(ceil(height), limit.height)
+        guard height > 0, abs(height - frame.height) >= 1 else { return }
+        let next = CGRect(x: frame.minX, y: max(frame.maxY - height, limit.minY), width: Self.width, height: height)
+        setFrame(next, display: true, animate: isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
+            switch event.charactersIgnoringModifiers {
+            case "w": performClose(nil); return true
+            case "q": NSApp.terminate(nil); return true
+            case let key?:
+                if let index = Int(key), (1...SettingsPage.allCases.count).contains(index) {
+                    controller.page = SettingsPage.allCases[index - 1]
+                    return true
+                }
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+enum SettingsPage: String, CaseIterable {
+    case general, keys, updates
+
+    var title: String {
+        switch self {
+        case .general: tr("布局", "Layouts")
+        case .keys: tr("快捷键", "Shortcuts")
+        case .updates: tr("更新", "Updates")
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .general: "rectangle.split.2x1"
+        case .keys: "keyboard"
+        case .updates: "arrow.triangle.2.circlepath"
+        }
+    }
+}
+
+private struct SettingsView: View {
+    @ObservedObject var app: TileController
+    let resize: (CGFloat) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    private let headerHeight: CGFloat = 62
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsToolbar(app: app).frame(height: headerHeight)
+            ScrollView {
+                VStack(spacing: 14) {
+                    switch app.page {
+                    case .general: GeneralSettings(app: app)
+                    case .keys: KeySettings(keys: app.shortcuts)
+                    case .updates: UpdatePreferences()
+                    }
+                }
+                .padding(.horizontal, 20).padding(.bottom, 18)
+                .frame(maxWidth: .infinity)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                    resize(height + headerHeight)
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.automatic)
+            .id(app.page)
+            .transition(reducedMotion ? .identity : .opacity)
+        }
+        .animation(reducedMotion ? nil : .easeOut(duration: 0.15), value: app.page)
+        .background(Theme.canvas).foregroundStyle(Theme.ink)
+        .tint(Theme.tint).preferredColorScheme(.light).ignoresSafeArea()
+        .onChange(of: app.page) { app.shortcuts.cancel() }
+    }
+}
+
+private struct SettingsToolbar: View {
+    @ObservedObject var app: TileController
+    @ObservedObject private var updates = UpdateCenter.shared
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @ViewState private var hover: SettingsPage?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 5) {
+                Image(nsImage: Theme.appIcon).resizable().frame(width: 32, height: 32)
+                    .shadow(color: Theme.ink.opacity(0.10), radius: 2, y: 1).accessibilityHidden(true)
+                BrandName(size: 19)
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 2) {
+                ForEach(SettingsPage.allCases, id: \.self) { page in
+                    let current = page == app.page
+                    Button { app.page = page } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: page.icon).font(.system(size: 14, weight: .medium))
+                                .frame(width: 18).accessibilityHidden(true)
+                            Text(page.title).font(.system(size: 13, weight: current ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(current ? Theme.tint : Theme.quiet)
+                        .frame(width: 104, height: 32)
+                        .background {
+                            if current {
+                                Capsule().fill(.white)
+                                    .shadow(color: .black.opacity(0.09), radius: 2, y: 1)
+                                    .matchedGeometryEffect(id: "selection", in: selection)
+                            } else if hover == page { Capsule().fill(.white.opacity(0.55)) }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if page == .updates, updates.availableVersion != nil {
+                                Circle().fill(Theme.tint).frame(width: 6, height: 6).padding(5)
+                            }
+                        }
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).onHover { hover = $0 ? page : nil }
+                    .accessibilityAddTraits(current ? .isSelected : [])
+                    .help(page.title)
+                }
+            }
+            .padding(3).background(Theme.well, in: Capsule())
+            .animation(reducedMotion ? nil : .snappy(duration: 0.24), value: app.page)
+            Menu {
+                Button(tr("检测更新…", "Check for Updates…"), systemImage: "arrow.triangle.2.circlepath", action: app.checkUpdates)
+                Divider()
+                Button(tr("退出 modaTile", "Quit modaTile"), systemImage: "power", action: app.quit)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
+                    .frame(width: 32, height: 32).background(Theme.well, in: Circle()).contentShape(Circle())
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(Theme.quiet)
+                .help(tr("更多操作", "More")).accessibilityLabel(tr("更多操作", "More"))
+        }
+        .padding(.leading, 90).padding(.trailing, 21).padding(.bottom, 8)
+    }
+}
+
+private struct GeneralSettings: View {
+    @ObservedObject var app: TileController
+    @ViewState private var tile: Tile = .wideLeft
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ZStack(alignment: .bottom) {
+                Wallpaper()
+                GeometryReader { geo in
+                    let area = CGRect(x: 0, y: 0, width: geo.size.width, height: geo.size.height - 93)
+                    let frame = tile.frame(in: area.insetBy(dx: 24, dy: 12), gap: CGFloat(app.gap) / 3)
+                    MiniWindow(title: tile.name).frame(width: frame.width, height: frame.height)
+                        .position(x: frame.midX, y: frame.midY)
+                        .animation(reducedMotion ? nil : .easeOut(duration: 0.15), value: tile)
+                }
+                DemoPalette(tile: $tile).frame(width: 494, height: 106).scaleEffect(0.86, anchor: .bottom)
+                    .shadow(color: .black.opacity(0.18), radius: 12, y: 3).padding(.bottom, 12)
+            }
+            .frame(height: 251).clipShape(RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Theme.line))
+            Instructions(keys: app.shortcuts, trigger: app.trigger)
+            VStack(spacing: 0) {
+                SettingRow(tr("窗口控制权限", "Window access"), "hand.raised", value: app.access.title) {
+                    if app.access == .full {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success)
+                    } else {
+                        Button(tr("打开系统设置", "Open System Settings")) {
+                            if !WindowAccess.openSettings() {
+                                app.message = tr("请手动打开系统设置。", "Open System Settings manually.")
+                            }
+                        }.buttonStyle(ActionStyle(prominent: true))
+                        IconAction(title: tr("重新检测", "Refresh access"), symbol: "arrow.clockwise", action: app.refresh)
+                    }
+                }
+                if app.access != .full {
+                    Text(permissionGuide).font(.system(size: 12)).foregroundStyle(Theme.quiet)
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 35).padding(.bottom, 12)
+                }
+                Divider()
+                SettingRow(tr("拖动时按住", "Hold while dragging"), "cursorarrow.motionlines") {
+                    Picker("", selection: $app.trigger) {
+                        ForEach(Trigger.allCases, id: \.self) { value in Text(value.label).tag(value) }
+                    }.labelsHidden().frame(width: 150)
+                }
+                Divider()
+                SettingRow(tr("窗口间距", "Window spacing"), "rectangle.split.2x1", value: "\(app.gap) pt") {
+                    Slider(value: Binding(get: { Double(app.gap) }, set: { app.gap = Int($0) }), in: 0...32, step: 1)
+                        .frame(width: 145).accessibilityLabel(tr("窗口间距", "Window spacing"))
+                }
+                Divider()
+                SettingRow(tr("登录时启动", "Launch at login"), "power") {
+                    if app.login == .requiresApproval {
+                        Button(tr("前往批准", "Review")) { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(.link)
+                    }
+                    Toggle(tr("登录时启动", "Launch at login"), isOn: Binding(get: { app.login == .enabled }, set: app.setLogin))
+                        .labelsHidden()
+                }
+            }.padding(.horizontal, 9)
+            if !app.message.isEmpty { Text(app.message).font(.callout).foregroundStyle(Theme.warning) }
+        }
+    }
+
+    private var permissionGuide: String {
+        let pane = AccessPane.current.name
+        if AccessPane.current == .protection {
+            return tr("在「隐私与安全 → \(pane)」中点「＋」添加 modaTile，选择要控制的 App，或选择「覆盖系统保护」允许控制所有 App。",
+                      "In Privacy & Security → \(pane), add modaTile with +. Select the apps to arrange, or allow access to all apps.")
+        }
+        return tr("在「隐私与安全 → \(pane)」中开启 modaTile，以便移动窗口和调整大小。",
+                  "Enable modaTile in Privacy & Security → \(pane) to move and resize windows.")
+    }
+}
+
+private struct MiniWindow: View {
+    let title: String
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 9).fill(.white.opacity(0.94))
+            HStack(spacing: 4) {
+                ForEach([Color.red, .orange, .green], id: \.self) { color in Circle().fill(color).frame(width: 7, height: 7) }
+            }.padding(10)
+            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.tint)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.top, 7)
+        }.shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+    }
+}
+
+private struct DemoPalette: NSViewRepresentable {
+    @Binding var tile: Tile
+    func makeNSView(context: Context) -> PaletteView {
+        let view = PaletteView()
+        view.choose = { tile = $0 }
+        view.hover = { if let value = $0 { tile = value } }
+        return view
+    }
+    func updateNSView(_ view: PaletteView, context: Context) { view.selected = tile }
+}
+
+private struct Instructions: View {
+    @ObservedObject var keys: Shortcuts
+    let trigger: Trigger
+    var body: some View {
+        HStack(spacing: 7) {
+            if trigger != .off {
+                KeyCap(text: trigger.label, compact: true)
+                Text(tr("拖动标题栏，在小格上松手", "Drag a title bar and release over a zone"))
+                Spacer()
+            }
+            if keys.failed.contains(.layout) {
+                Text(tr("快捷键已占用，请重新设置。", "Shortcut in use. Choose another.")).foregroundStyle(Theme.warning)
+            } else if let combo = keys.bindings[.layout] {
+                KeyCap(text: combo.display, compact: true)
+                Text(tr("方向键选择，回车确认", "Arrow keys to select, Return to apply"))
+            } else {
+                Text(tr("也可从菜单栏选择布局", "Or choose a layout from the menu bar"))
+            }
+        }.font(.system(size: 13)).foregroundStyle(Theme.quiet).padding(.horizontal, 10)
+    }
+}

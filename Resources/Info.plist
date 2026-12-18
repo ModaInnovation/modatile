@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.modainnovation.modatile</string>
+    <key>CFBundleName</key><string>modaTile</string>
+    <key>CFBundleDisplayName</key><string>modaTile</string>
+    <key>CFBundleExecutable</key><string>modaTile</string>
+    <key>CFBundleIconFile</key><string>modaTile.icns</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>SUFeedURL</key><string>https://github.com/ModaInnovation/modatile/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>7+FebGJLlGPpIkuJSF42hZx1voEnMIWZSERW8PogYBw=</string>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUScheduledCheckInterval</key><integer>86400</integer>
+    <key>SUAllowsAutomaticUpdates</key><false/>
+    <key>SUEnableSystemProfiling</key><false/>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSAccessibilityUsageDescription</key><string>modaTile moves and resizes windows when you choose a layout.</string>
+</dict>
+</plist>

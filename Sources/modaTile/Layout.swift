@@ -1,0 +1,183 @@
+import AppKit
+
+private let chinese = Bundle.preferredLocalizations(from: ["en", "zh-Hans"],
+    forPreferences: Locale.preferredLanguages).first == "zh-Hans"
+
+func tr(_ zh: String, _ en: String) -> String { chinese ? zh : en }
+
+enum Tile: Int, CaseIterable {
+    case left, right, wideLeft, narrowRight, narrowLeft, wideRight
+    case topLeft, topRight, bottomLeft, bottomRight, fill
+
+    static let groups: [[Tile]] = [
+        [.left, .right], [.wideLeft, .narrowRight], [.narrowLeft, .wideRight],
+        [.topLeft, .topRight, .bottomLeft, .bottomRight], [.fill],
+    ]
+    static var titles: [String] {
+        [tr("对半", "Halves"), tr("左宽", "Wide left"), tr("右宽", "Wide right"), tr("四角", "Quarters"), tr("填满", "Fill")]
+    }
+
+    var name: String {
+        switch self {
+        case .left: tr("左半屏", "Left half")
+        case .right: tr("右半屏", "Right half")
+        case .wideLeft: tr("左侧 ⅔", "Left ⅔")
+        case .narrowRight: tr("右侧 ⅓", "Right ⅓")
+        case .narrowLeft: tr("左侧 ⅓", "Left ⅓")
+        case .wideRight: tr("右侧 ⅔", "Right ⅔")
+        case .topLeft: tr("左上角", "Top left")
+        case .topRight: tr("右上角", "Top right")
+        case .bottomLeft: tr("左下角", "Bottom left")
+        case .bottomRight: tr("右下角", "Bottom right")
+        case .fill: tr("填满", "Fill")
+        }
+    }
+
+    var pair: Tile? {
+        switch self {
+        case .left: .right
+        case .right: .left
+        case .wideLeft: .narrowRight
+        case .narrowRight: .wideLeft
+        case .wideRight: .narrowLeft
+        case .narrowLeft: .wideRight
+        default: nil
+        }
+    }
+
+    func fits(beside occupied: CGRect, in area: CGRect, gap: CGFloat) -> Bool {
+        !frame(in: area, gap: gap).overlaps(occupied)
+    }
+
+    var rightAligned: Bool {
+        switch self {
+        case .right, .wideRight, .narrowRight, .topRight, .bottomRight: true
+        default: false
+        }
+    }
+    var bottomAligned: Bool { self == .bottomLeft || self == .bottomRight }
+
+    // 窗口和缩略图共用同一分割点。这里采用左上角原点，间距包含四周留白。
+    func frame(in bounds: CGRect, gap: CGFloat) -> CGRect {
+        let padding = max(0, min(gap.rounded(), floor(min(bounds.width, bounds.height) / 6)))
+        let area = bounds.insetBy(dx: padding, dy: padding)
+        if self == .fill { return area }
+        let share: CGFloat
+        switch self {
+        case .wideLeft, .narrowRight: share = 2.0 / 3
+        case .narrowLeft, .wideRight: share = 1.0 / 3
+        default: share = 0.5
+        }
+        let divider = area.minX + ((area.width - padding) * share).rounded()
+        let x = rightAligned ? divider + padding : area.minX
+        let width = (rightAligned ? area.maxX : divider) - x
+        if pair != nil { return CGRect(x: x, y: area.minY, width: width, height: area.height) }
+        let middle = area.minY + ((area.height - padding) / 2).rounded()
+        let y = bottomAligned ? middle + padding : area.minY
+        return CGRect(x: x, y: y, width: width, height: (bottomAligned ? area.maxY : middle) - y)
+    }
+
+    func neighbor(_ direction: Direction) -> Tile {
+        switch direction {
+        case .up, .down:
+            switch self {
+            case .topLeft, .bottomLeft: return direction == .up ? .topLeft : .bottomLeft
+            case .topRight, .bottomRight: return direction == .up ? .topRight : .bottomRight
+            default: return pair ?? (direction == .up ? .topRight : .bottomRight)
+            }
+        case .left, .right:
+            if self == .topRight && direction == .right { return .fill }
+            if self == .bottomRight && direction == .right { return .fill }
+            if self == .bottomLeft && direction == .left { return .wideRight }
+            let count = Tile.allCases.count
+            return Tile.allCases[(rawValue + (direction == .right ? 1 : -1) + count) % count]
+        }
+    }
+}
+
+enum Direction { case left, right, up, down }
+
+struct Display: Equatable {
+    let id: CGDirectDisplayID
+    let frame: CGRect
+    let visible: CGRect
+    let primaryTop: CGFloat
+
+    // AX 的原点是主屏左上角，AppKit 的原点是主屏左下角。
+    func flipped(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX, y: primaryTop - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    var workArea: CGRect { flipped(visible) }
+
+    static func containing(_ axFrame: CGRect, in displays: [Display]) -> Display? {
+        func overlap(_ display: Display) -> CGFloat {
+            let intersection = display.flipped(display.frame).intersection(axFrame)
+            return intersection.isNull ? 0 : intersection.width * intersection.height
+        }
+        return displays.max { overlap($0) < overlap($1) }
+    }
+
+    @MainActor static func current() -> [Display] {
+        let screens = NSScreen.screens
+        guard let top = screens.first?.frame.maxY else { return [] }
+        return screens.compactMap { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 else { return nil }
+            return Display(id: number, frame: screen.frame, visible: screen.visibleFrame, primaryTop: top)
+        }
+    }
+
+    func panelFrame(near point: CGPoint, size: CGSize) -> CGRect {
+        let area = visible.insetBy(dx: 6, dy: 6)
+        let x = max(area.minX, min(point.x - size.width / 2, area.maxX - size.width))
+        var y = point.y - 14 - size.height
+        if y < area.minY { y = point.y + 14 }
+        y = max(area.minY, min(y, area.maxY - size.height))
+        return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+    }
+}
+
+struct PaletteGeometry {
+    let width: CGFloat
+    var size: CGSize { CGSize(width: width, height: 106) }
+    func group(_ index: Int) -> CGRect {
+        let step = (width - 24) / CGFloat(Tile.groups.count)
+        return CGRect(x: 12 + CGFloat(index) * step + 4, y: 12, width: step - 8, height: 60).integral
+    }
+    func hit(_ point: CGPoint) -> Tile? {
+        for (index, tiles) in Tile.groups.enumerated() {
+            let area = group(index)
+            guard area.contains(point) else { continue }
+            return tiles.first { $0.frame(in: area, gap: 3).insetBy(dx: -2, dy: -2).contains(point) }
+        }
+        return nil
+    }
+}
+
+extension CGRect {
+    func overlaps(_ other: CGRect) -> Bool {
+        let shared = intersection(other)
+        return !shared.isNull && shared.width > 0 && shared.height > 0
+    }
+
+    func matches(_ other: CGRect, tolerance: CGFloat = 1) -> Bool {
+        abs(minX - other.minX) <= tolerance && abs(minY - other.minY) <= tolerance &&
+            abs(width - other.width) <= tolerance && abs(height - other.height) <= tolerance
+    }
+}
+
+struct DragOrigin {
+    let frame: CGRect
+    let point: CGPoint
+
+    var onTitleBar: Bool { frame.contains(point) && point.y - frame.minY < 90 }
+
+    // 只在窗口随指针平移后触发，以排除文字选择、拉伸边缘和拖动标签页。
+    func moved(to current: CGRect, pointer: CGPoint) -> Bool {
+        let dx = current.minX - frame.minX, dy = current.minY - frame.minY
+        guard onTitleBar, hypot(dx, dy) >= 2, abs(frame.width - current.width) <= 1,
+              abs(frame.height - current.height) <= 1 else { return false }
+        let travel = CGPoint(x: pointer.x - point.x, y: pointer.y - point.y)
+        return hypot(travel.x, travel.y) >= 3 && dx * travel.x + dy * travel.y > 0
+    }
+}
