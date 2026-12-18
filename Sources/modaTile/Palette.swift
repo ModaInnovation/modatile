@@ -184,10 +184,13 @@ final class Palette: FloatingPanel {
     private let compare = NSButton()
     private let arrange = NSButton()
     private var boardPicker: BoardPicker?
+    private(set) var fillPicker: FillPicker?
+    private var hideSuggestion: Timer?
     private var previews: [FloatingPanel] = []
     var contentsFor: ((Display, Bool) -> StripContents)?
     var onArrange: (() -> Void)?
-    var onZone: ((Zone) -> Void)?
+    var onZone: ((Zone, Board) -> Void)?
+    var onPickFill: ((CGPoint, FillPicker) -> Void)?
     var onPickZone: ((CGPoint, BoardPicker) -> Void)?
     private var picker: PairPicker?
     private var pickingOriginal = false
@@ -219,7 +222,10 @@ final class Palette: FloatingPanel {
         arrange.action = #selector(openBoard)
         arrange.bezelStyle = .rounded
         view.addSubview(arrange)
-        view.selectZone = { [weak self] in self?.onZone?($0) }
+        view.selectZone = { [weak self] zone in
+            guard let self, let index = view.activeZone else { return }
+            onZone?(zone, view.contents.boards[index.board])
+        }
         view.hoverZone = { [weak self] index in
             guard let self, !self.dragging, let index else { return }
             self.highlightZone(index)
@@ -346,9 +352,73 @@ final class Palette: FloatingPanel {
     @objc private func openBoard() { onArrange?() }
 
     private func clearBoard() {
+        hideSuggestion?.invalidate()
+        hideSuggestion = nil
+        fillPicker = nil
         boardPicker = nil
         for preview in previews { preview.orderOut(nil) }
         previews.removeAll()
+    }
+
+    func showFill(_ model: FillPicker, previewsEnabled: Bool) {
+        clearBoard()
+        fillPicker = model
+        dragging = false
+        ignoresMouseEvents = false
+        pickingOriginal = false
+        hasShadow = true
+        gap = model.board.gap
+        screenInfo = model.zone.display
+        let host = NSHostingView(rootView: FillView(picker: model, showPreviews: previewsEnabled))
+        host.sizingOptions = []
+        contentView = host
+        model.outline = { [weak self] frame in
+            guard let self else { return }
+            guard let frame, let display = screenInfo else { sourceOutline.orderOut(nil); return }
+            sourceOutline.setFrame(display.flipped(frame), display: false)
+            sourceOutline.orderFrontRegardless()
+        }
+        model.identify = { [weak self] display in self?.identify(on: display) }
+        model.changed = { [weak self, weak model] in
+            guard let self, let model else { return }
+            sourceOutline.orderOut(nil)
+            let zone = model.zone
+            let display = zone.display
+            screenInfo = display
+            let area = display.visible.insetBy(dx: 6, dy: 6)
+            let target = display.flipped(zone.frame).intersection(area)
+            let width = min(364, area.width)
+            let reviewing = model.complete || model.choices.isEmpty
+            let rows = reviewing ? model.selected.count : model.choices.count
+            let rowHeight: CGFloat = reviewing ? 47 : 53
+            let height = min(185 + rowHeight * CGFloat(min(3, max(1, rows))), area.height)
+            let x = max(area.minX, min(target.midX - width / 2, area.maxX - width))
+            let y = max(area.minY, min(target.midY - height / 2, area.maxY - height))
+            setFrame(CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height), display: false)
+            if model.interactive {
+                outline.setFrame(display.flipped(zone.frame), display: false)
+                outline.orderFrontRegardless()
+            }
+        }
+        model.changed?()
+        if model.interactive { makeKeyAndOrderFront(nil) }
+        else {
+            // 初次建议只显示在空位里，输入仍交给刚放好的窗口。
+            orderFrontRegardless()
+            hideSuggestion = Timer.scheduledTimer(withTimeInterval: 7, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if let self, self.fillPicker?.interactive == false { self.onCancel?() }
+                }
+            }
+        }
+    }
+
+    func engageFill() {
+        guard let fillPicker, !fillPicker.interactive else { return }
+        hideSuggestion?.invalidate()
+        fillPicker.interactive = true
+        makeKeyAndOrderFront(nil)
+        fillPicker.changed?()
     }
 
     func showBoard(_ model: BoardPicker) {
@@ -406,7 +476,7 @@ final class Palette: FloatingPanel {
         let overlay = NSView(frame: CGRect(origin: .zero, size: frame.size))
         overlay.wantsLayer = true
         overlay.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.03).cgColor
-        let label = NSTextField(labelWithString: tr("点选要对照的窗口", "Click the reference window"))
+        let label = NSTextField(labelWithString: tr("点选原窗口", "Click the original window"))
         label.font = .systemFont(ofSize: 15, weight: .semibold)
         label.alignment = .center
         label.backgroundColor = .white
@@ -417,6 +487,7 @@ final class Palette: FloatingPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, !pickingOriginal { engageFill() }
         if pickingOriginal, event.type == .leftMouseDown, let display = screenInfo {
             let point = convertPoint(toScreen: event.locationInWindow)
             screenInfo = nil
@@ -424,6 +495,7 @@ final class Palette: FloatingPanel {
             let location = CGPoint(x: point.x, y: display.primaryTop - point.y)
             if let picker { onPick?(location, picker) }
             if let boardPicker { onPickZone?(location, boardPicker) }
+            if let fillPicker { onPickFill?(location, fillPicker) }
             return
         }
         if event.type == .keyDown {
@@ -431,6 +503,7 @@ final class Palette: FloatingPanel {
             if pickingOriginal { return }
             if let picker { picker.handle(event.keyCode); return }
             if let boardPicker { boardPicker.handle(event.keyCode); return }
+            if let fillPicker { fillPicker.handle(event.keyCode); return }
             if event.keyCode == 37 && adjustment == nil { openBoard(); return }
             if event.keyCode == 48 { beginComparison(); return }
         }
@@ -533,7 +606,7 @@ final class Palette: FloatingPanel {
         case 126: highlight(selected.neighbor(.up, portrait: view.portrait))
         case 36, 76, 49:
             if let tile = view.selected { onSelect?(tile) }
-            else if let index = view.activeZone { onZone?(view.target(index)) }
+            else if let index = view.activeZone { onZone?(view.target(index), view.contents.boards[index.board]) }
         default: super.keyDown(with: event)
         }
     }

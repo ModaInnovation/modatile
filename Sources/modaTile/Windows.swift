@@ -143,7 +143,10 @@ actor WindowService {
               let frame = window.frame, !titleBarOnly || DragOrigin(frame: frame, point: point).onTitleBar,
               window.attribute(kAXRoleAttribute) as? String == kAXWindowRole else { return nil }
         var snapshot = Snapshot(window: WindowRef(element: window), frame: frame)
-        if titleBarOnly { snapshot.desktopID = DesktopWindow.current().uniqueID(for: snapshot) }
+        let visible = DesktopWindow.current()
+        snapshot.desktopID = visible.uniqueID(for: snapshot)
+        if snapshot.desktopID == nil, let top = visible.first(where: { $0.frame.contains(point) }),
+           top.matches(snapshot.window, frame: frame) { snapshot.desktopID = top.id }
         return snapshot
     }
 
@@ -253,6 +256,7 @@ actor WindowService {
                 let first = Snapshot(window: previous.before.window, frame: occupied)
                 throw try adjustment(first, snapshot, tile: previous.tile, display: display, gap: gap)
             }
+            if result.desktopID == nil, let identified = identify([result]).first { return identified }
             return result
         } catch {
             try restore(snapshot)
@@ -309,9 +313,21 @@ actor WindowService {
         }
     }
 
-    func placeZones(_ entries: [Assignment], afterDrag: Bool = false, screens: [Display]) throws -> [Placement] {
+    func placeZones(_ entries: [Assignment], afterDrag: Bool = false, screens: [Display],
+                    anchoredBy anchor: Placement? = nil) throws -> [Placement] {
         guard !entries.isEmpty, !afterDrag || entries.count == 1 else { throw WindowProblem.unavailable }
         let desktop = DesktopWindow.current()
+        if let anchor {
+            guard !afterDrag, anchor.desktopID != nil else { throw WindowProblem.unavailable }
+            try validate(anchor.current)
+            for (index, entry) in entries.enumerated() {
+                guard let id = entry.snapshot.desktopID, id != anchor.desktopID,
+                      entry.snapshot.window != anchor.before.window,
+                      !entries.prefix(index).contains(where: { $0.snapshot.desktopID == id }) else { throw WindowProblem.unavailable }
+                guard !entry.zone.frame.intersects(anchor.after),
+                      !desktop.contains(where: { $0.id != id && $0.occupies(entry.zone.frame) }) else { throw WindowProblem.changed }
+            }
+        }
         let ids = entries.map { $0.snapshot.desktopID ?? desktop.uniqueID(for: $0.snapshot) }
         if !afterDrag {
             for (index, entry) in entries.enumerated() {
@@ -331,14 +347,13 @@ actor WindowService {
                 var result = try move(entry.snapshot, to: entry.zone.frame, tile: .fill, display: entry.zone.display, within: entry.zone.frame)
                 result.desktopID = ids[index]
                 result.requiredDisplays = entry.zone.screens
-                if let source = Display.containing(entry.snapshot.frame, in: screens), !result.requiredDisplays.contains(source) {
-                    result.requiredDisplays.append(source)
-                }
+                result.trackSource(in: screens)
                 completed.append(result)
                 writing = nil
                 guard entry.zone.frame.contains(result.after) else { throw WindowProblem.overlap }
             }
             for item in completed where item.before.window.element.frame != item.after { throw WindowProblem.changed }
+            if let anchor { try validate(anchor.current) }
             return identify(completed)
         } catch {
             var failed = false

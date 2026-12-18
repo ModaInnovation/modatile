@@ -20,6 +20,12 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     @Published private(set) var accessTarget: NSRunningApplication?
     @Published private(set) var login = SMAppService.mainApp.status
     @Published var message = ""
+    @Published var fillMode = FillMode(rawValue: UserDefaults.standard.string(forKey: "fillMode") ?? "") ?? .icons {
+        didSet {
+            UserDefaults.standard.set(fillMode.rawValue, forKey: "fillMode")
+            placement.fillMode = fillMode
+        }
+    }
     @Published var trigger = Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .automatic {
         didSet {
             UserDefaults.standard.set(trigger.rawValue, forKey: "trigger")
@@ -34,6 +40,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        placement.fillMode = fillMode
         placement.trigger = trigger
         placement.gap = CGFloat(gap)
         placement.needsAccess = { [weak self] app in

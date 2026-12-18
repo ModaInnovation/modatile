@@ -57,6 +57,14 @@ Choose from 13 positions across **Halves**, **Wide left**, **Wide right**, **Sta
 
 A blue dot suggests a complementary zone when the second window has fit that size. For unknown sizes, select a zone to try it. If an app's minimum size would close the gap, modaTile puts the second window back and offers a preview of an adjusted split. Confirm to resize both windows, or press Esc to cancel. If the windows need more width, try stacking them. ⌃⌥Z undoes a confirmed adjustment for both windows.
 
+### Fill open zones
+
+Place a window in a multi-zone layout by dragging it or using the keyboard. Suggestions appear in an open zone, with windows that fit on that display listed first. Scroll for more. A lock marks the first window and occupied zones. Start typing, click elsewhere or press Esc to keep just the first placement.
+
+Click a candidate or press ⌃⌥T again while suggestions are visible to use the keyboard. Use ← and → to choose a zone, ↑ and ↓ to choose a window, Space to assign it and Delete to clear it. For duplicate or missing titles, click the original window to confirm. You can leave zones empty. Click **Apply layout** or press Return after assigning windows to move them. Tab opens **Arrange windows** with your selections. A single ⌃⌥Z restores the whole group, including the first window's original position. Windows you adjusted manually keep their new positions.
+
+**Settings → Layouts → Suggestions for open zones** defaults to **Icons and titles**. Choose **Off** to dismiss automatic suggestions or **Window previews** for temporary, on-device thumbnails. Thumbnails require Screen Recording access. Until you grant access, the picker uses icons and titles.
+
 ### Return to a window group
 
 Compare two windows or apply a layout to several windows. After replying to a message, press ⌃⌥R to bring those specific windows forward at their current sizes and positions. You can change the shortcut in **Settings → Shortcuts**.
@@ -95,7 +103,7 @@ Start in the window you want to type in. The picker lists eligible windows on th
 
 After confirmation, modaTile checks the actual sizes, tries one correction if needed and returns focus to the main window. A change of orientation asks for confirmation. The latest placement replaces the previous undo record. Undo skips closed, unavailable or manually adjusted windows.
 
-In **Settings → Layouts**, choose Automatic, require Shift, Control or Command during a drag, or turn the strip off. You can also adjust window spacing from 0 to 32 points, set global shortcuts or launch at login. modaTile uses macOS Accessibility to read and set window positions and sizes. It reads window titles locally when you open a window picker or check group members. Screen recording access is unnecessary.
+In **Settings → Layouts**, choose Automatic, require Shift, Control or Command during a drag, or turn the strip off. You can also adjust window spacing from 0 to 32 points, set global shortcuts or launch at login. modaTile uses macOS Accessibility to read and set window positions and sizes. It reads window titles locally when showing suggestions, listing windows or checking group members. All layout actions work with icons and titles.
 
 ## Updates
 

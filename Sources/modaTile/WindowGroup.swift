@@ -1,5 +1,21 @@
 import AppKit
 
+extension Placement {
+    var current: Snapshot { Snapshot(window: before.window, frame: after, desktopID: desktopID) }
+
+    mutating func trackSource(in screens: [Display]) {
+        guard let source = Display.containing(before.frame, in: screens), !requiredDisplays.contains(source) else { return }
+        requiredDisplays.append(source)
+    }
+
+    func extending(_ original: Placement) -> Placement {
+        guard before == original.current else { return self }
+        let extra = original.requiredDisplays.filter { !requiredDisplays.contains($0) }
+        return Placement(before: original.before, after: after, display: display, tile: tile,
+                         desktopID: desktopID, requiredDisplays: requiredDisplays + extra)
+    }
+}
+
 struct PlacementHistory {
     enum Kind { case placement, layout, comparison }
 

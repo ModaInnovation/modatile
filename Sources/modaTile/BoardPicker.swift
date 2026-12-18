@@ -70,8 +70,7 @@ import SwiftUI
             identify?(Display.containing(item.snapshot.frame, in: screens) ?? anchor)
             return
         }
-        let zone = board.zones[slot]
-        if item.minimum.width > zone.frame.width || item.minimum.height > zone.frame.height {
+        if !item.fits(board.zones[slot]) {
             notice = tr("这扇窗口的最小尺寸超过当前区域。", "This window's minimum size exceeds the selected zone.")
             return
         }

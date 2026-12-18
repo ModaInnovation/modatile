@@ -62,6 +62,7 @@ final class PlacementController {
     var layoutShortcut: (() -> String?)?
     var gap: CGFloat = 10
     var trigger: Trigger = .automatic
+    var fillMode: FillMode = .icons
     var canUndo: Bool { !history.undo.isEmpty && !applying }
     var canRecall: Bool { !history.group.isEmpty && !applying }
     func groupStatus() async throws -> [GroupMemberStatus] {
@@ -82,9 +83,10 @@ final class PlacementController {
             return StripContents(boards: [quick].compactMap { $0 })
         }
         panel.onArrange = { [weak self] in self?.arrange() }
-        panel.onZone = { [weak self] zone in
+        panel.onPickFill = { [weak self] point, picker in self?.identifyFill(at: point, picker: picker) }
+        panel.onZone = { [weak self] zone, board in
             guard let self, let target = self.keyboardTarget else { return }
-            self.placeZones([Assignment(snapshot: target, zone: zone)])
+            self.placeZones([Assignment(snapshot: target, zone: zone)], board: board)
         }
         panel.onPickZone = { [weak self] point, model in self?.identifyWindow(at: point, model: model) }
         panel.onCompare = { [weak self] in self?.compare(tile: $0) }
@@ -143,6 +145,7 @@ final class PlacementController {
 
     func choose(for app: NSRunningApplication?) {
         guard !applying else { return }
+        if panel.fillPicker?.interactive == false { panel.engageFill(); return }
         let showing = panel.isVisible
         cancel()
         guard !showing else { return }
@@ -169,19 +172,97 @@ final class PlacementController {
         openBoard(for: target, on: display)
     }
 
-    func continueArranging() {
-        guard canContinue, let last, let id = last.desktopID, let continuation = history.continuation else { return }
+    func continueArranging(draft: [Int: Snapshot] = [:]) {
+        guard canContinue, let last, last.desktopID != nil, let continuation = history.continuation else { return }
         cancel()
         guard continuation.board.displays.allSatisfy(Display.current().contains), continuation.board.gap == gap else {
             report(WindowProblem.changed)
             return
         }
-        let target = Snapshot(window: last.before.window, frame: last.after, desktopID: id)
+        let target = last.current
         keyboardTarget = target
-        openBoard(for: target, on: last.display, continuing: continuation)
+        openBoard(for: target, on: last.display, continuing: continuation, draft: draft)
     }
 
-    private func openBoard(for target: Snapshot, on display: Display, continuing: (board: Board, index: Int)? = nil) {
+    private func suggestWindows() {
+        guard fillMode != .off, let first = last, let continuation = history.continuation else { return }
+        let current = generation
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] _ in
+            guard let self, self.panel.fillPicker?.interactive != true else { return }
+            self.cancel()
+        }
+        lookup = Task { [self] in
+            defer {
+                if generation == current {
+                    lookup = nil
+                    if panel.fillPicker == nil { cancel() }
+                }
+            }
+            do {
+                // 首窗落位后再查找，快速连续拖窗或继续输入时取消建议。
+                try await Task.sleep(for: .milliseconds(110))
+                let screens = Display.current()
+                guard continuation.board.displays.allSatisfy(screens.contains), continuation.board.gap == gap else { return }
+                let list = try await windows.candidates(for: first.current, on: nil, screens: screens)
+                try Task.checkCancellation()
+                try await windows.validate(first.current)
+                guard generation == current, !applying, front == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                      let picker = FillPicker(board: continuation.board, initial: continuation.index, first: first,
+                                              list: list, screens: screens, desktop: DesktopWindow.current()) else { return }
+                picker.shortcut = layoutShortcut?()
+                picker.cancel = { [weak self] in self?.cancel() }
+                picker.expand = { [weak self, weak picker] in
+                    guard let picker else { return }
+                    self?.continueArranging(draft: picker.selected)
+                }
+                picker.confirm = { [weak self, weak picker] in
+                    if let picker { self?.fill(picker) }
+                }
+                panel.showFill(picker, previewsEnabled: fillMode == .previews)
+            } catch {
+                // 建议阶段被取消或首窗已改变时，保留单窗操作。
+                return
+            }
+        }
+    }
+
+    private func identifyFill(at point: CGPoint, picker: FillPicker) {
+        let current = generation
+        lookup = Task { [self] in
+            defer { if current == generation { lookup = nil } }
+            try? await Task.sleep(for: .milliseconds(50))
+            guard current == generation else { return }
+            let hit = await windows.underPointer(point, titleBarOnly: false)
+            guard current == generation else { return }
+            picker.identifyOriginal(hit)
+            panel.showFill(picker, previewsEnabled: fillMode == .previews)
+        }
+    }
+
+    private func fill(_ picker: FillPicker) {
+        let assignments = picker.assignments
+        guard !applying, !assignments.isEmpty, panel.fillPicker === picker else { return }
+        let screens = Display.current()
+        guard picker.screens == screens, picker.board.gap == gap else { cancel(); report(WindowProblem.changed); return }
+        let first = picker.first
+        cancel()
+        let current = generation
+        applying = true
+        Task { [self] in
+            defer { applying = false }
+            do {
+                let placed = try await windows.placeZones(assignments, screens: screens, anchoredBy: first)
+                // 补位不重写首窗。保留最初拖动前的位置，供整组一次撤销。
+                let group = [first] + placed
+                history.record(group, as: .layout)
+                if current == generation { _ = await windows.foreground(group) }
+            } catch { report(error, on: first.display) }
+        }
+    }
+
+    private func openBoard(for target: Snapshot, on display: Display, continuing: (board: Board, index: Int)? = nil,
+                           draft: [Int: Snapshot] = [:]) {
         let current = generation
         panel.loading(true)
         lookup = Task { [self] in
@@ -198,7 +279,15 @@ final class PlacementController {
                     boards.insert(continuing.board, at: 0)
                 }
                 let picker = BoardPicker(boards: boards, list: list, anchor: display, screens: screens, initialZone: continuing?.index)
-                picker.confirm = { [weak self] in self?.placeZones($0) }
+                let first = continuing == nil ? nil : last
+                for (slot, snapshot) in draft.sorted(by: { $0.key < $1.key }) {
+                    guard let index = picker.candidates.firstIndex(where: { $0.snapshot == snapshot }) else { continue }
+                    picker.select(slot)
+                    picker.assign(index, identified: true)
+                }
+                picker.confirm = { [weak self, weak picker] entries in
+                    self?.placeZones(entries, board: picker?.board, extending: first)
+                }
                 panel.showBoard(picker)
             } catch {
                 if generation == current { report(error, on: display) }
@@ -220,7 +309,8 @@ final class PlacementController {
         }
     }
 
-    private func placeZones(_ entries: [Assignment], afterDrag: Bool = false, boardID: UUID? = nil) {
+    private func placeZones(_ entries: [Assignment], afterDrag: Bool = false, board: Board? = nil,
+                            extending original: Placement? = nil) {
         guard !applying, let first = entries.first else { return }
         let target = keyboardTarget?.window
         cancel()
@@ -232,12 +322,10 @@ final class PlacementController {
             let screens = Display.current()
             guard current == generation, entries.allSatisfy({ $0.zone.screens.allSatisfy(screens.contains) }) else { return }
             do {
-                let placed = try await windows.placeZones(entries, afterDrag: afterDrag, screens: screens)
-                let board = boardID.flatMap { id in
-                    templates.boards(on: first.zone.display, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
-                        .first { $0.id == id }
-                }
+                var placed = try await windows.placeZones(entries, afterDrag: afterDrag, screens: screens)
+                if let original { placed = placed.map { $0.extending(original) } }
                 history.record(placed, as: .layout, continuing: board, zone: first.zone.frame)
+                if current == generation, placed.count == 1 { suggestWindows() }
                 if current == generation, target == first.snapshot.window { _ = await windows.foreground(placed) }
             } catch { report(error, on: first.zone.display) }
         }
@@ -300,7 +388,7 @@ final class PlacementController {
     }
 
     private func mouseDown(_ event: NSEvent) {
-        if panel.isVisible && !panel.dragging { cancel(); return }
+        if panel.isVisible && !panel.dragging && panel.fillPicker == nil { cancel(); return }
         cancel()
         guard trigger != .off, !applying, let top = NSScreen.screens.first?.frame.maxY else { return }
         let start = location(of: event)
@@ -404,7 +492,9 @@ final class PlacementController {
             return
         }
         if let hit = panel.zone(at: point) {
-            placeZones([Assignment(snapshot: drag.original, zone: hit.zone)], afterDrag: true, boardID: hit.boardID)
+            let board = templates.boards(on: hit.zone.display, screens: Display.current(), gap: gap,
+                                         separateSpaces: NSScreen.screensHaveSeparateSpaces).first { $0.id == hit.boardID }
+            placeZones([Assignment(snapshot: drag.original, zone: hit.zone)], afterDrag: true, board: board)
             return
         }
         let tile = panel.tile(at: point)
@@ -423,14 +513,17 @@ final class PlacementController {
             defer { applying = false }
             // 鼠标松开后先让原 App 结束系统拖移，再写入最终位置。
             if afterDrag { try? await Task.sleep(for: .milliseconds(45)) }
-            guard generation == current, Display.current().contains(screen) else { return }
+            let screens = Display.current()
+            guard generation == current, screens.contains(screen) else { return }
             do {
-                let result = try await windows.place(target, tile: tile, display: screen, gap: gap, pairedWith: pair, afterDrag: afterDrag)
+                var result = try await windows.place(target, tile: tile, display: screen, gap: gap, pairedWith: pair, afterDrag: afterDrag)
+                result.trackSource(in: screens)
                 let desired = tile.frame(in: screen.workArea, gap: gap)
                 if !result.after.matches(target.frame) {
-                    let preset = afterDrag ? LayoutPreset.allCases.first { $0.tiles.contains(tile) } : nil
+                    let preset = LayoutPreset.allCases.first { $0.tiles.contains(tile) }
                     let board = preset.map { Board($0, on: screen, gap: gap) }
                     history.record([result], as: .placement, continuing: board, zone: desired)
+                    if current == generation { suggestWindows() }
                 }
                 if !result.after.matches(desired, tolerance: 3) {
                     feedback.show(tr("已按这个 App 支持的尺寸放置。", "Adjusted to the size allowed by this app."), on: screen)

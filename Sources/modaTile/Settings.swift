@@ -199,6 +199,25 @@ private struct GeneralSettings: View {
                         }
                 }
                 Divider()
+                SettingRow(tr("空位候选窗口", "Suggestions for open zones"), "rectangle.stack.badge.plus") {
+                    Picker("", selection: $app.fillMode) {
+                        ForEach(FillMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
+                    }.labelsHidden().frame(width: 180)
+                }
+                if app.fillMode == .previews && !CGPreflightScreenCaptureAccess() {
+                    HStack {
+                        Text(tr("缩略图需要录屏权限。授权前显示图标和标题。",
+                                "Previews need Screen Recording access. Icons and titles are available now."))
+                            .font(.callout).foregroundStyle(Theme.quiet).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button(tr("允许访问…", "Allow access…")) {
+                            if !CGRequestScreenCaptureAccess(), let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }.buttonStyle(.link)
+                    }.padding(.leading, 35).padding(.bottom, 12)
+                }
+                Divider()
                 SettingRow(tr("窗口间距", "Window spacing"), "rectangle.split.2x1", value: tr("\(app.gap) 点", "\(app.gap) pt")) {
                     Slider(value: Binding(get: { Double(app.gap) }, set: { app.gap = Int($0) }), in: 0...32, step: 1)
                         .frame(width: 145).accessibilityLabel(tr("窗口间距", "Window spacing"))
