@@ -49,6 +49,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             switch action {
             case .layout: placement.choose(for: NSWorkspace.shared.frontmostApplication)
             case .undo: placement.undo()
+            case .recall: placement.recall()
             }
         }
         shortcuts.start()
@@ -219,8 +220,15 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             guard let combo = shortcuts.bindings[action], !shortcuts.failed.contains(action) else { return name }
             return name + "　" + combo.display
         }
-        add(title(.layout), "rectangle.split.2x1", #selector(chooseLayout))
-        add(title(.undo), "arrow.uturn.backward", #selector(undoLayout), enabled: placement.canUndo)
+        add(title(.layout), Action.layout.symbol, #selector(chooseLayout))
+        if placement.canContinue {
+            add(tr("接着排…", "Continue arranging…"), "rectangle.grid.2x2", #selector(continueArranging))
+        }
+        add(title(.recall), Action.recall.symbol, #selector(recallGroup), enabled: placement.canRecall)
+        if placement.needsMain {
+            add(tr("设为主窗", "Set as main window"), "macwindow", #selector(selectMain), enabled: menuApp != nil)
+        }
+        add(title(.undo), Action.undo.symbol, #selector(undoLayout), enabled: placement.canUndo)
         menu.addItem(.separator())
         add(tr("设置…", "Settings…"), "gearshape", #selector(showSettings))
         if let version = UpdateCenter.shared.availableVersion {
@@ -234,6 +242,9 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
 
     @objc private func chooseLayout() { placement.choose(for: menuApp) }
     @objc private func undoLayout() { placement.undo() }
+    @objc private func recallGroup() { placement.recall() }
+    @objc private func selectMain() { placement.recall(selectingMainFrom: menuApp) }
+    @objc private func continueArranging() { placement.continueArranging() }
     @objc func checkUpdates() {
         page = .updates
         showSettings()

@@ -1,0 +1,108 @@
+import AppKit
+
+struct PlacementHistory {
+    enum Kind { case placement, layout, comparison }
+
+    private(set) var undo = [Placement]()
+    private(set) var group = [Placement]()
+    private var kind = Kind.placement
+    var comparing: Bool { kind == .comparison }
+    var last: Placement? { kind == .placement && undo.count == 1 ? undo.first : nil }
+    var needsMain = false
+    private(set) var continuation: (board: Board, index: Int)?
+
+    mutating func record(_ placements: [Placement], as kind: Kind, continuing board: Board? = nil, zone: CGRect? = nil) {
+        undo = placements
+        self.kind = kind
+        continuation = nil
+        if kind != .placement, placements.count > 1 {
+            // 多窗分配按候选顺序提交。原主窗被移除时，只记录实际参与的窗口。
+            group = placements
+            needsMain = false
+        } else {
+            self.kind = .placement
+        }
+        if let last, last.desktopID != nil, let board, board.zones.count > 1,
+           let index = board.zones.firstIndex(where: { $0.display == last.display && $0.frame == zone }) {
+            continuation = (board, index)
+        }
+    }
+
+    mutating func finishUndo(failures: [Int: WindowProblem] = [:]) {
+        if kind != .placement, failures.isEmpty {
+            group.removeAll()
+            needsMain = false
+        }
+        // 只重试暂时缺屏或失去权限的窗口。已恢复和手动挪过的窗口都退出撤销记录。
+        undo = undo.indices.compactMap { index in
+            guard let problem = failures[index], problem == .offSpace || problem == .permission else { return nil }
+            return undo[index]
+        }
+        if undo.isEmpty { kind = .placement }
+        continuation = nil
+    }
+
+    mutating func selectMain(_ window: WindowRef) -> Bool {
+        guard let index = group.firstIndex(where: { $0.before.window == window }) else { return false }
+        let member = group.remove(at: index)
+        group.insert(member, at: 0)
+        needsMain = false
+        return true
+    }
+}
+
+enum RecallResult {
+    case missingMain
+    case returned(skipped: Int, focused: Bool)
+}
+
+extension WindowService {
+    // 当前桌面必须仍有当时的窗口编号。位置取本次读取值，允许用户调整大小和移动。
+    private func available(_ member: Placement) -> Bool {
+        let window = member.before.window
+        guard let id = member.desktopID, let app = NSRunningApplication(processIdentifier: window.pid),
+              !app.isTerminated, !app.isHidden, WindowAccess.current().permits(app.bundleIdentifier),
+              (try? check(window.element)) != nil, let frame = window.element.frame else { return false }
+        return DesktopWindow.current().contains { $0.id == id && $0.matches(window, frame: frame) }
+    }
+
+    func recall(_ group: [Placement]) async throws -> RecallResult {
+        guard let main = group.first, available(main) else { return .missingMain }
+        try Task.checkCancellation()
+        let window = main.before.window
+        let app = AXUIElementCreateApplication(window.pid)
+        AXUIElementSetMessagingTimeout(app, 0.18)
+        // 激活可能同时前置同一 App 的其他文档。先完成激活，再按组内顺序前置。
+        if let running = NSRunningApplication(processIdentifier: window.pid), !running.isActive {
+            guard focus(window, in: app), available(main) else { return .missingMain }
+            try Task.checkCancellation()
+            AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            for _ in 0..<5 {
+                if running.isActive { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        var skipped = 0
+        for member in group.dropFirst().reversed() {
+            try Task.checkCancellation()
+            guard available(member) else { skipped += 1; continue }
+            try Task.checkCancellation()
+            if AXUIElementPerformAction(member.before.window.element, kAXRaiseAction as CFString) != .success {
+                skipped += 1
+            }
+        }
+        guard available(main) else { return .missingMain }
+        try Task.checkCancellation()
+        let raised = focus(window, in: app)
+        // 后台 App 也可能报告自己的焦点窗。等系统完成跨应用激活，再核对两端。
+        for attempt in 0...5 {
+            try Task.checkCancellation()
+            if raised, NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
+               app.child(kAXFocusedWindowAttribute).map({ CFEqual($0, window.element) }) == true {
+                return .returned(skipped: skipped, focused: true)
+            }
+            if attempt < 5 { try await Task.sleep(for: .milliseconds(25)) }
+        }
+        return .returned(skipped: skipped, focused: false)
+    }
+}

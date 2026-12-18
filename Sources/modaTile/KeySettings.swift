@@ -9,7 +9,7 @@ struct KeySettings: View {
                 let recording = keys.editing == action
                 let binding = keys.bindings[action]
                 HStack(spacing: 14) {
-                    Image(systemName: action == .layout ? "rectangle.split.2x1" : "arrow.uturn.backward")
+                    Image(systemName: action.symbol)
                         .font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.tint)
                         .frame(width: 30).accessibilityHidden(true)
                     Text(action.title).font(.system(size: 15, weight: .medium))

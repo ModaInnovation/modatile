@@ -2,15 +2,33 @@ import AppKit
 import Carbon.HIToolbox
 
 enum Action: String, CaseIterable, Codable {
-    case layout, undo
+    case layout, undo, recall
 
     var title: String {
-        self == .layout ? tr("选择窗口布局", "Choose layout") : tr("撤销上次布局", "Undo last placement")
+        switch self {
+        case .layout: tr("选择窗口布局", "Choose layout")
+        case .undo: tr("撤销上次布局", "Undo last placement")
+        case .recall: tr("回到这组", "Return to group")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .layout: "rectangle.split.2x1"
+        case .undo: "arrow.uturn.backward"
+        case .recall: "rectangle.stack"
+        }
     }
 
     var standard: KeyCombo {
-        KeyCombo(code: UInt32(self == .layout ? kVK_ANSI_T : kVK_ANSI_Z),
-                 modifiers: UInt32(controlKey | optionKey), name: self == .layout ? "T" : "Z")
+        let code: Int
+        let name: String
+        switch self {
+        case .layout: (code, name) = (kVK_ANSI_T, "T")
+        case .undo: (code, name) = (kVK_ANSI_Z, "Z")
+        case .recall: (code, name) = (kVK_ANSI_R, "R")
+        }
+        return KeyCombo(code: UInt32(code), modifiers: UInt32(controlKey | optionKey), name: name)
     }
 }
 
@@ -107,7 +125,15 @@ final class Shortcuts: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let stored = defaults.data(forKey: "shortcuts") ?? Data()
-        bindings = (try? JSONDecoder().decode([Action: KeyCombo].self, from: stored)) ?? Self.standard
+        var saved = (try? JSONDecoder().decode([Action: KeyCombo].self, from: stored)) ?? Self.standard
+        // 旧版可能已清除某个快捷键，或将新的默认组合键配给了其他操作。
+        if !defaults.bool(forKey: "hasRecallShortcut") {
+            let combo = Action.recall.standard
+            if saved[.recall] == nil, !saved.values.contains(where: { $0.id == combo.id }) {
+                saved[.recall] = combo
+            }
+        }
+        bindings = saved
     }
 
     func start() {
@@ -180,6 +206,7 @@ final class Shortcuts: ObservableObject {
         bindings[action] = combo
         failed.remove(action)
         defaults.set(try? JSONEncoder().encode(bindings), forKey: "shortcuts")
+        defaults.set(true, forKey: "hasRecallShortcut")
         cancel()
     }
 

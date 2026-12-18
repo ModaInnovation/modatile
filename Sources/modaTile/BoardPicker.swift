@@ -15,12 +15,12 @@ import SwiftUI
     var confirm: (([Assignment]) -> Void)?
     var back: (() -> Void)?
 
-    init(boards: [Board], list: WindowList, anchor: Display, screens: [Display]) {
+    init(boards: [Board], list: WindowList, anchor: Display, screens: [Display], initialZone: Int? = nil) {
         self.boards = boards
         self.anchor = anchor
         self.screens = screens
         candidates = [list.main] + list.others
-        reset()
+        reset(initialZone: initialZone)
     }
 
     var board: Board { boards[boardIndex] }
@@ -28,15 +28,17 @@ import SwiftUI
         assigned.sorted { $0.value < $1.value }.map { Assignment(snapshot: candidates[$0.value].snapshot, zone: board.zones[$0.key]) }
     }
 
-    private func reset() {
-        assigned = board.zones.isEmpty ? [:] : [0: 0]
-        slot = board.zones.count > 1 ? 1 : 0
+    private func reset(initialZone: Int? = nil) {
+        let local = board.zones.indices.filter { board.zones[$0].screens == [anchor] }
+        let primary = initialZone ?? (local.count == 1 ? local[0] : 0)
+        assigned = board.zones.isEmpty ? [:] : [primary: 0]
+        slot = board.zones.indices.first { assigned[$0] == nil } ?? primary
         cursor = min(1, candidates.count - 1)
         preview?()
     }
 
     func changeBoard(_ offset: Int) {
-        guard boards.count > 1 else { return }
+        guard boards.count > 1, offset != 0 else { return }
         boardIndex = (boardIndex + boards.count + offset) % boards.count
         reset()
     }

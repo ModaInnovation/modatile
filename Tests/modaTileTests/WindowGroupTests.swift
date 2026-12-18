@@ -1,0 +1,135 @@
+import AppKit
+import Testing
+@testable import modaTile
+
+struct WindowGroupTests {
+    private func display(_ id: UInt32, x: CGFloat = 0, y: CGFloat = 0) -> Display {
+        let frame = CGRect(x: x, y: y, width: 1440, height: 900)
+        return Display(id: id, frame: frame, visible: frame, primaryTop: 900, key: String(id), model: id == 1 ? "Mac" : "Fold")
+    }
+
+    private func placement(_ id: UInt32) -> Placement {
+        let window = WindowRef(element: AXUIElementCreateApplication(pid_t(id)))
+        let screen = display(1)
+        let before = Snapshot(window: window, frame: screen.workArea)
+        return Placement(before: before, after: screen.workArea, display: screen, tile: .fill, desktopID: id)
+    }
+
+    @Test func groupAndUndoHaveIndependentLifetimes() {
+        var history = PlacementHistory()
+        let pair = [placement(1), placement(2)]
+        history.record(pair, as: .comparison)
+        #expect(history.comparing)
+        #expect(history.group.map(\.desktopID) == [1, 2])
+        history.record([placement(3)], as: .layout)
+        #expect(!history.comparing)
+        #expect(history.last?.desktopID == 3)
+        history.finishUndo()
+        #expect(history.undo.isEmpty)
+        #expect(history.group.map(\.desktopID) == [1, 2])
+        history.record([placement(3), placement(4)], as: .placement)
+        history.finishUndo()
+        #expect(history.group.map(\.desktopID) == [1, 2])
+        history.record(pair, as: .comparison)
+        history.finishUndo()
+        #expect(history.group.isEmpty)
+    }
+
+    @Test func skippedUndoKeepsGroupAndRetriesOnlyMissingDisplays() {
+        var history = PlacementHistory()
+        history.record([placement(1), placement(2)], as: .comparison)
+        history.finishUndo(failures: [0: .offSpace, 1: .permission])
+        #expect(history.group.count == 2)
+        #expect(history.undo.count == 2)
+        history.finishUndo(failures: [1: .offSpace])
+        #expect(history.undo.map(\.desktopID) == [2])
+        #expect(history.last == nil)
+        #expect(history.group.count == 2)
+        history.finishUndo()
+        #expect(history.group.isEmpty)
+        history.record([placement(1), placement(2)], as: .layout)
+        history.finishUndo(failures: [0: .changed, 1: .changed])
+        #expect(history.undo.isEmpty)
+        #expect(history.group.count == 2)
+    }
+
+    @Test func reselectOnlyAmongParticipatingWindows() {
+        var history = PlacementHistory()
+        let group = [placement(3), placement(4), placement(5)]
+        history.record(group, as: .layout)
+        history.needsMain = true
+        let unrelated = history.selectMain(placement(6).before.window)
+        #expect(!unrelated)
+        #expect(history.needsMain)
+        let selected = history.selectMain(group[2].before.window)
+        #expect(selected)
+        #expect(!history.needsMain)
+        #expect(history.group.map(\.desktopID) == [5, 3, 4])
+        #expect(history.undo.map(\.desktopID) == [3, 4, 5])
+        history.finishUndo()
+        #expect(history.group.isEmpty)
+    }
+
+    @Test @MainActor func currentScreenPrefillWithIdenticalExternalDisplays() throws {
+        let mac = display(1)
+        let top = display(2, x: 1440, y: 900)
+        let bottom = display(3, x: 1440)
+        let screens = [bottom, top, mac]
+        var group = DisplayGroup(name: "Office", screens: screens)
+        let candidates = (1...3).map { Candidate(snapshot: placement(UInt32($0)).before, title: String($0), minimum: .zero) }
+        let list = WindowList(main: candidates[0], others: Array(candidates.dropFirst()))
+        func picker() -> BoardPicker {
+            let board = group.board(screens: screens, templates: [.development], gap: 10, separateSpaces: true)
+            return BoardPicker(boards: [board], list: list, anchor: mac, screens: screens)
+        }
+        let office = picker()
+        #expect(office.assigned == [1: 0])
+        #expect(office.slot == 0)
+        office.handle(49)
+        office.handle(49)
+        #expect(office.assignments.map(\.zone.display) == [mac, top, bottom])
+        office.select(0)
+        office.assign(0)
+        #expect(office.assignments.first?.zone.display == top)
+        group.slots[1].templateID = Template.development.id
+        #expect(picker().assigned == [0: 0])
+    }
+
+    @Test @MainActor func continueAtDroppedZone() throws {
+        let screen = display(1)
+        var placed = placement(1)
+        var history = PlacementHistory()
+        for board in [Board(Template.development, on: screen, gap: 10), Board(LayoutPreset.quarters, on: screen, gap: 10)] {
+            history.record([placed], as: .layout, continuing: board, zone: board.zones[2].frame)
+            let next = try #require(history.continuation)
+            let snapshot = Snapshot(window: placed.before.window, frame: placed.after, desktopID: placed.desktopID)
+            let list = WindowList(main: Candidate(snapshot: snapshot, title: "Doc", minimum: .zero), others: [])
+            let picker = BoardPicker(boards: [next.board], list: list, anchor: screen, screens: [screen], initialZone: next.index)
+            #expect(picker.assigned == [2: 0])
+            #expect(picker.slot == 0)
+            #expect(picker.assignments.first?.snapshot.desktopID == placed.desktopID)
+            history.finishUndo()
+            #expect(history.continuation == nil)
+        }
+        placed.desktopID = nil
+        let board = Board(Template.development, on: screen, gap: 10)
+        history.record([placed], as: .layout, continuing: board, zone: board.zones[0].frame)
+        #expect(history.continuation == nil)
+    }
+
+    @Test @MainActor func legacyShortcutsAndClearedBinding() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        var prior: [Action: KeyCombo] = [.layout: Action.recall.standard]
+        defaults.set(try JSONEncoder().encode(prior), forKey: "shortcuts")
+        #expect(Shortcuts(defaults: defaults).bindings == prior)
+        prior[.layout] = Action.layout.standard
+        defaults.set(try JSONEncoder().encode(prior), forKey: "shortcuts")
+        let keys = Shortcuts(defaults: defaults)
+        #expect(keys.bindings[.undo] == nil)
+        #expect(keys.bindings[.recall]?.display == "⌃⌥R")
+        keys.assign(nil, to: .recall)
+        #expect(Shortcuts(defaults: defaults).bindings == prior)
+    }
+}

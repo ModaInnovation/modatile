@@ -122,11 +122,15 @@ extension WindowService {
         for other in placements.dropFirst().reversed() {
             AXUIElementPerformAction(other.before.window.element, kAXRaiseAction as CFString)
         }
-        AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+        return focus(window, in: app)
+    }
+
+    func focus(_ window: WindowRef, in app: AXUIElement) -> Bool {
+        let raised = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         if app.child(kAXFocusedWindowAttribute).map({ CFEqual($0, window.element) }) != true {
             AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
             AXUIElementSetAttributeValue(app, kAXFocusedWindowAttribute as CFString, window.element)
         }
-        return app.child(kAXFocusedWindowAttribute).map { CFEqual($0, window.element) } == true
+        return raised == .success && app.child(kAXFocusedWindowAttribute).map { CFEqual($0, window.element) } == true
     }
 }

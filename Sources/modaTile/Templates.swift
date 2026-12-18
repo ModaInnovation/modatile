@@ -303,6 +303,11 @@ struct Board: Identifiable, Sendable {
         zones = result.fits ? result.cells.map { Zone(display: display, frame: $0.frame) } : []
         problem = result.fits ? nil : tr("此屏幕放不下该布局。", "Layout too large for this display.")
     }
+
+    init(_ preset: LayoutPreset, on display: Display, gap: CGFloat) {
+        let zones = preset.tiles.map { Zone(display: display, frame: $0.frame(in: display.workArea, gap: gap)) }
+        self.init(id: UUID(), title: preset.title, displays: [display], gap: gap, zones: zones, problem: nil)
+    }
 }
 
 struct Assignment: Sendable {

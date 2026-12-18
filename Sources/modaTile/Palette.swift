@@ -351,6 +351,9 @@ final class Palette: FloatingPanel {
     }
 
     func showBoard(_ model: BoardPicker) {
+        dragging = false
+        ignoresMouseEvents = false
+        gap = model.board.gap
         boardPicker = model
         screenInfo = model.anchor
         pickingOriginal = false
@@ -483,9 +486,9 @@ final class Palette: FloatingPanel {
         view.zone(at: view.convert(convertPoint(fromScreen: point), from: nil))
     }
 
-    func zone(at point: CGPoint) -> Zone? {
+    func zone(at point: CGPoint) -> (zone: Zone, boardID: UUID)? {
         guard let index = zoneIndex(at: point) else { return nil }
-        return view.target(index)
+        return (view.target(index), view.contents.boards[index.board].id)
     }
 
     private func highlightZone(_ index: ZoneIndex) {

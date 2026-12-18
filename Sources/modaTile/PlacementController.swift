@@ -53,16 +53,19 @@ final class PlacementController {
     private var timer: Timer?
     private var keyboardTarget: Snapshot?
     private var lookup: Task<Void, Never>?
-    private(set) var comparing = false
+    var comparing: Bool { history.comparing }
     private var generation = 0
     private var applying = false
-    private var history: [Placement] = []
-    private var last: Placement? { history.count == 1 ? history.first : nil }
+    private var history = PlacementHistory()
+    private var last: Placement? { history.last }
     var needsAccess: ((NSRunningApplication?) -> Void)?
     var layoutShortcut: (() -> String?)?
     var gap: CGFloat = 10
     var trigger: Trigger = .automatic
-    var canUndo: Bool { !history.isEmpty && !applying }
+    var canUndo: Bool { !history.undo.isEmpty && !applying }
+    var canRecall: Bool { !history.group.isEmpty && !applying }
+    var canContinue: Bool { history.continuation != nil && !applying }
+    var needsMain: Bool { history.needsMain && canRecall }
 
     init(templates: Templates) {
         self.templates = templates
@@ -160,6 +163,22 @@ final class PlacementController {
 
     private func arrange() {
         guard let target = keyboardTarget, let display = panel.screenInfo, lookup == nil else { return }
+        openBoard(for: target, on: display)
+    }
+
+    func continueArranging() {
+        guard canContinue, let last, let id = last.desktopID, let continuation = history.continuation else { return }
+        cancel()
+        guard continuation.board.displays.allSatisfy(Display.current().contains), continuation.board.gap == gap else {
+            report(WindowProblem.changed)
+            return
+        }
+        let target = Snapshot(window: last.before.window, frame: last.after, desktopID: id)
+        keyboardTarget = target
+        openBoard(for: target, on: last.display, continuing: continuation)
+    }
+
+    private func openBoard(for target: Snapshot, on display: Display, continuing: (board: Board, index: Int)? = nil) {
         let current = generation
         panel.loading(true)
         lookup = Task { [self] in
@@ -170,8 +189,12 @@ final class PlacementController {
                 let screens = Display.current()
                 let list = try await windows.candidates(for: target, on: nil, screens: screens)
                 guard generation == current else { return }
-                let boards = templates.boards(on: display, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
-                let picker = BoardPicker(boards: boards, list: list, anchor: display, screens: screens)
+                var boards = templates.boards(on: display, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
+                if let continuing {
+                    boards.removeAll { $0.id == continuing.board.id }
+                    boards.insert(continuing.board, at: 0)
+                }
+                let picker = BoardPicker(boards: boards, list: list, anchor: display, screens: screens, initialZone: continuing?.index)
                 picker.confirm = { [weak self] in self?.placeZones($0) }
                 panel.showBoard(picker)
             } catch {
@@ -194,7 +217,7 @@ final class PlacementController {
         }
     }
 
-    private func placeZones(_ entries: [Assignment], afterDrag: Bool = false) {
+    private func placeZones(_ entries: [Assignment], afterDrag: Bool = false, boardID: UUID? = nil) {
         guard !applying, let first = entries.first else { return }
         let target = keyboardTarget?.window
         cancel()
@@ -207,8 +230,11 @@ final class PlacementController {
             guard current == generation, entries.allSatisfy({ $0.zone.screens.allSatisfy(screens.contains) }) else { return }
             do {
                 let placed = try await windows.placeZones(entries, afterDrag: afterDrag, screens: screens)
-                history = placed
-                comparing = false
+                let board = boardID.flatMap { id in
+                    templates.boards(on: first.zone.display, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
+                        .first { $0.id == id }
+                }
+                history.record(placed, as: .layout, continuing: board, zone: first.zone.frame)
                 if current == generation, target == first.snapshot.window { _ = await windows.foreground(placed) }
             } catch { report(error, on: first.zone.display) }
         }
@@ -374,8 +400,8 @@ final class PlacementController {
             cancel()
             return
         }
-        if let zone = panel.zone(at: point) {
-            placeZones([Assignment(snapshot: drag.original, zone: zone)], afterDrag: true)
+        if let hit = panel.zone(at: point) {
+            placeZones([Assignment(snapshot: drag.original, zone: hit.zone)], afterDrag: true, boardID: hit.boardID)
             return
         }
         let tile = panel.tile(at: point)
@@ -397,8 +423,12 @@ final class PlacementController {
             guard generation == current, Display.current().contains(screen) else { return }
             do {
                 let result = try await windows.place(target, tile: tile, display: screen, gap: gap, pairedWith: pair, afterDrag: afterDrag)
-                if !result.after.matches(target.frame) { history = [result]; comparing = false }
                 let desired = tile.frame(in: screen.workArea, gap: gap)
+                if !result.after.matches(target.frame) {
+                    let preset = afterDrag ? LayoutPreset.allCases.first { $0.tiles.contains(tile) } : nil
+                    let board = preset.map { Board($0, on: screen, gap: gap) }
+                    history.record([result], as: .placement, continuing: board, zone: desired)
+                }
                 if !result.after.matches(desired, tolerance: 3) {
                     feedback.show(tr("已按这个 App 支持的尺寸放置。", "Adjusted to the size allowed by this app."), on: screen)
                 }
@@ -420,15 +450,16 @@ final class PlacementController {
         Task { [self] in
             defer { applying = false }
             do {
+                let placed: [Placement]
                 do {
-                    history = try await windows.apply(request)
+                    placed = try await windows.apply(request)
                 } catch let revision as Adjustment where compare && request.split.tile == revision.split.tile {
                     guard current == generation else { return }
-                    history = try await windows.apply(revision)
+                    placed = try await windows.apply(revision)
                 }
-                comparing = compare
+                history.record(placed, as: compare ? .comparison : .placement)
                 if compare, generation == current {
-                    let focused = await windows.foreground(history)
+                    let focused = await windows.foreground(placed)
                     if !focused {
                         feedback.show(tr("窗口已排好，请点按主窗继续输入。", "Windows placed. Click the main window to type."), on: request.display)
                     }
@@ -445,21 +476,57 @@ final class PlacementController {
     func undo() {
         guard !applying else { return }
         cancel()
-        guard let latest = history.first else { report(WindowProblem.expired); return }
+        guard let latest = history.undo.first else { report(WindowProblem.expired); return }
         let screens = Display.current()
         applying = true
         Task { [self] in
             defer { applying = false }
-            let failures = await windows.undo(history, screens: screens)
-            history = []
-            comparing = false
+            let failures = await windows.undo(history.undo, screens: screens)
+            history.finishUndo(failures: failures)
             if !failures.isEmpty {
                 var messages = [String]()
-                for failure in failures {
+                for (_, failure) in failures.sorted(by: { $0.key < $1.key }) {
                     let message = failure == .unavailable ? tr("已跳过关闭或不可用的窗口。", "Skipped a closed or unavailable window.") : failure.localizedDescription
                     if !messages.contains(message) { messages.append(message) }
                 }
                 feedback.show(messages.joined(separator: " "), on: screens.contains(latest.display) ? latest.display : nil)
+            }
+        }
+    }
+
+    func recall(selectingMainFrom app: NSRunningApplication? = nil) {
+        guard !applying else { return }
+        cancel()
+        guard canRecall else { report(WindowProblem.noGroup); return }
+        let current = generation
+        lookup = Task { [self] in
+            defer { if current == generation { lookup = nil } }
+            do {
+                if let app {
+                    let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+                    guard current == generation else { return }
+                    guard history.selectMain(target.window) else {
+                        feedback.show(tr("请选择这组里的窗口。", "Select a window in this group."), on: nil)
+                        return
+                    }
+                }
+                let result = try await windows.recall(history.group)
+                guard generation == current else { return }
+                switch result {
+                case .missingMain:
+                    history.needsMain = true
+                    feedback.show(tr("主窗不可用。选中组内窗口，再从菜单栏点「设为主窗」。",
+                                     "Main window unavailable. Select a group member and choose Set as main window."), on: nil)
+                case let .returned(skipped, focused):
+                    history.needsMain = false
+                    if !focused {
+                        feedback.show(tr("请点按主窗继续输入。", "Click the main window to continue typing."), on: nil)
+                    } else if skipped > 0 {
+                        feedback.show(tr("已跳过 \(skipped) 扇不可用的窗口。", "Skipped \(skipped) unavailable window(s)."), on: nil)
+                    }
+                }
+            } catch {
+                if current == generation { report(error, app: app) }
             }
         }
     }

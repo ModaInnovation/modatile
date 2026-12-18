@@ -1,7 +1,7 @@
 import AppKit
 
 enum WindowProblem: LocalizedError {
-    case permission, unavailable, fullScreen, fixed, failed, expired, changed, restore, overlap, offSpace
+    case permission, unavailable, fullScreen, fixed, failed, expired, noGroup, changed, restore, overlap, offSpace
 
     var errorDescription: String? {
         switch self {
@@ -11,6 +11,7 @@ enum WindowProblem: LocalizedError {
         case .fixed: tr("这个窗口不支持移动或调整大小。", "This window cannot be moved or resized.")
         case .failed: tr("窗口未能移到目标位置。", "The window could not be placed.")
         case .expired: tr("没有可以撤销的布局。", "No placement to undo.")
+        case .noGroup: tr("没有可以回到的窗口组。", "No recent window group to return to.")
         case .changed: tr("窗口位置已改变，已保留当前位置。", "The window has moved. Its current position was kept.")
         case .offSpace: tr("窗口已离开当前桌面或显示器，已跳过。", "Skipped a window that left this desktop or display.")
         case .overlap: tr("窗口尺寸超过剩余空间，请选另一种布局。", "The window needs more space. Choose a different layout.")
@@ -33,6 +34,7 @@ struct WindowRef: @unchecked Sendable, Equatable {
 struct Snapshot: Equatable, Sendable {
     let window: WindowRef
     let frame: CGRect
+    var desktopID: CGWindowID?
 }
 
 struct Placement: Sendable {
@@ -138,7 +140,9 @@ actor WindowService {
         guard AXUIElementGetPid(window, &pid) == .success, pid != getpid(),
               let frame = window.frame, !titleBarOnly || DragOrigin(frame: frame, point: point).onTitleBar,
               window.attribute(kAXRoleAttribute) as? String == kAXWindowRole else { return nil }
-        return Snapshot(window: WindowRef(element: window), frame: frame)
+        var snapshot = Snapshot(window: WindowRef(element: window), frame: frame)
+        if titleBarOnly { snapshot.desktopID = DesktopWindow.current().uniqueID(for: snapshot) }
+        return snapshot
     }
 
     func isMoving(_ window: WindowRef, from start: DragOrigin, pointer: CGPoint) throws -> Bool {
@@ -223,7 +227,7 @@ actor WindowService {
             actual = adjusted
         }
         record(snapshot, target: target, actual: actual)
-        return Placement(before: snapshot, after: actual, display: display, tile: tile)
+        return Placement(before: snapshot, after: actual, display: display, tile: tile, desktopID: snapshot.desktopID)
     }
 
     func adjustment(_ first: Snapshot, _ second: Snapshot, tile: Tile, display: Display, gap: CGFloat) throws -> Adjustment {
@@ -236,6 +240,7 @@ actor WindowService {
                pairedWith previous: Placement?, afterDrag: Bool = false) throws -> Placement {
         try check(snapshot.window.element)
         guard afterDrag || snapshot.window.element.frame?.matches(snapshot.frame) == true else { throw WindowProblem.changed }
+        if !afterDrag, snapshot.desktopID != nil { try validate(snapshot) }
         let target = tile.frame(in: display.workArea, gap: gap)
         do {
             let result = try move(snapshot, to: target, tile: tile, display: display)
@@ -259,7 +264,7 @@ actor WindowService {
         guard WindowAccess.current().permits(app.bundleIdentifier) else { throw WindowProblem.permission }
         try check(snapshot.window.element)
         guard let current = snapshot.window.element.frame, current.matches(snapshot.frame, tolerance: 0) else { throw WindowProblem.changed }
-        guard isVisible(snapshot.window, frame: current, id: id) else { throw WindowProblem.offSpace }
+        guard isVisible(snapshot.window, frame: current, id: snapshot.desktopID ?? id) else { throw WindowProblem.offSpace }
     }
 
     func apply(_ request: Adjustment) throws -> [Placement] {
@@ -268,8 +273,8 @@ actor WindowService {
         try validate(first)
         try validate(second)
         let desktop = DesktopWindow.current()
-        let firstID = desktop.uniqueID(for: first)
-        let secondID = desktop.uniqueID(for: second)
+        let firstID = first.desktopID ?? desktop.uniqueID(for: first)
+        let secondID = second.desktopID ?? desktop.uniqueID(for: second)
         var firstResult: Placement?
         var secondResult: Placement?
         var touchedSecond = false
@@ -289,7 +294,7 @@ actor WindowService {
                 guard revised.split != split else { throw WindowProblem.overlap }
                 throw revised
             }
-            return [a, b]
+            return identify([a, b])
         } catch {
             // 一扇窗失效时仍要独立恢复另一扇窗。
             var failure: Error?
@@ -305,7 +310,7 @@ actor WindowService {
     func placeZones(_ entries: [Assignment], afterDrag: Bool = false, screens: [Display]) throws -> [Placement] {
         guard !entries.isEmpty, !afterDrag || entries.count == 1 else { throw WindowProblem.unavailable }
         let desktop = DesktopWindow.current()
-        let ids = entries.map { desktop.uniqueID(for: $0.snapshot) }
+        let ids = entries.map { $0.snapshot.desktopID ?? desktop.uniqueID(for: $0.snapshot) }
         if !afterDrag {
             for (index, entry) in entries.enumerated() {
                 guard !entries.prefix(index).contains(where: { $0.snapshot.window == entry.snapshot.window }) else {
@@ -332,7 +337,7 @@ actor WindowService {
                 guard entry.zone.frame.contains(result.after) else { throw WindowProblem.overlap }
             }
             for item in completed where item.before.window.element.frame != item.after { throw WindowProblem.changed }
-            return completed
+            return identify(completed)
         } catch {
             var failed = false
             if let writing {
@@ -346,9 +351,22 @@ actor WindowService {
         }
     }
 
-    func undo(_ placements: [Placement], screens: [Display]) -> [WindowProblem] {
-        var failures = [WindowProblem]()
-        for placement in placements.reversed() {
+    // 同一 App 的重叠窗口在分区后才能区分。已有的窗口编号始终优先。
+    private func identify(_ placements: [Placement]) -> [Placement] {
+        guard placements.contains(where: { $0.desktopID == nil }) else { return placements }
+        let desktop = DesktopWindow.current()
+        return placements.map { item in
+            guard item.desktopID == nil else { return item }
+            var identified = item
+            identified.desktopID = desktop.uniqueID(for: Snapshot(window: item.before.window, frame: item.after))
+            return identified
+        }
+    }
+
+    func undo(_ placements: [Placement], screens: [Display]) -> [Int: WindowProblem] {
+        var failures = [Int: WindowProblem]()
+        for index in placements.indices.reversed() {
+            let placement = placements[index]
             do {
                 guard screens.contains(placement.display), placement.requiredDisplays.allSatisfy(screens.contains) else {
                     throw WindowProblem.offSpace
@@ -356,7 +374,7 @@ actor WindowService {
                 let target = Snapshot(window: placement.before.window, frame: placement.after)
                 try validate(target, id: placement.desktopID)
                 try restore(placement.before, ifUnchanged: placement.after)
-            } catch { failures.append(error as? WindowProblem ?? .restore) }
+            } catch { failures[index] = error as? WindowProblem ?? .restore }
         }
         return failures
     }

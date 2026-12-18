@@ -49,12 +49,21 @@ modaTile follows the order of **Preferred Languages** in **System Settings → G
 | Choose a layout | Press ⌃⌥T to open the panel on the active window’s display. Use the arrow keys and press Return, or click a zone. |
 | Compare two windows | In the layout panel, press Tab or click **Pair with window**. Use ↑ and ↓ to choose a reference window and ← and → to change the split. Press Return to apply. |
 | End a comparison | Press ⌃⌥Z or choose **End comparison** in the menu bar. Windows you moved manually stay where you put them. |
+| Return to group | Press ⌃⌥R or choose **Return to group** in the menu bar to bring your last group forward and focus the main window. |
 | Cancel | Press Esc to dismiss the panel. During a drag, release the mouse after Esc to restore the original position. |
 | Undo | Press ⌃⌥Z or choose **Undo last placement** in the menu bar. If you moved the window manually afterward, modaTile keeps its new position. |
 
 Choose from 13 positions across **Halves**, **Wide left**, **Wide right**, **Stack**, **Quarters** and **Fill**. Stack comes first on portrait displays. Exit full screen before tiling. For apps with a custom title bar, drag an empty part of the bar or press ⌃⌥T.
 
 A blue dot suggests a complementary zone when the second window has fit that size. For unknown sizes, select a zone to try it. If an app's minimum size would close the gap, modaTile puts the second window back and offers a preview of an adjusted split. Confirm to resize both windows, or press Esc to cancel. If the windows need more width, try stacking them. ⌃⌥Z undoes a confirmed adjustment for both windows.
+
+### Return to a window group
+
+Compare two windows or apply a layout to several windows. After replying to a message, press ⌃⌥R to bring those specific windows forward at their current sizes and positions. You can change the shortcut in **Settings → Shortcuts**.
+
+After dropping a window into a layout with several zones in the top strip, choose **Continue arranging…** from the menu bar. The window starts in the zone you chose. In a new multi-display layout, the main window starts on its current display when that display has a single independent zone.
+
+modaTile skips closed, minimized, inaccessible and off-desktop windows. If the main window is unavailable, focus another member and choose **Set as main window** in the menu bar. Placing or undoing an unrelated single window keeps the group available. Undoing the group, ending the comparison or quitting modaTile clears it. The most recent group lives in memory for this session.
 
 ### Custom layouts
 
