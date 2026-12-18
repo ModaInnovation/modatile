@@ -516,7 +516,6 @@ final class PlacementController {
                 }
                 let result = try await windows.recall(history.group)
                 guard generation == current else { return }
-                history.needsMain = false
                 var messages = [tr("已带回 \(result.returned) 扇窗口。", "Returned \(result.returned) window(s).")]
                 if result.offSpace > 0 {
                     messages.append(tr("\(result.offSpace) 扇窗口已离开当前桌面。", "\(result.offSpace) window(s) left this desktop."))
@@ -527,7 +526,21 @@ final class PlacementController {
                 if result.unavailable > 0 {
                     messages.append(tr("\(result.unavailable) 扇窗口已关闭或不可用。", "\(result.unavailable) window(s) closed or unavailable."))
                 }
-                if !result.focused {
+                if let mainFailure = result.mainFailure {
+                    history.needsMain = true
+                    let message: String
+                    switch mainFailure {
+                    case .offSpace: message = tr("主窗已离开当前桌面。", "The main window left this desktop.")
+                    case .permission: message = tr("主窗需要 App 访问权限。", "The main window needs app access.")
+                    case .unavailable: message = tr("主窗已关闭或不可用。", "The main window is closed or unavailable.")
+                    }
+                    messages.append(message)
+                    messages.append(tr("选中组内窗口，再从菜单栏点「设为主窗」。",
+                                       "Select a group member and choose Set as main window from the menu bar."))
+                } else {
+                    history.needsMain = false
+                }
+                if result.mainFailure == nil && !result.focused {
                     messages.append(tr("请点按主窗继续输入。", "Click the main window to continue typing."))
                 }
                 feedback.show(messages.joined(separator: " "), on: nil)

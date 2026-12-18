@@ -56,7 +56,12 @@ struct RecallResult: Sendable {
     let offSpace: Int
     let permission: Int
     let unavailable: Int
+    let mainFailure: RecallFailure?
     let focused: Bool
+}
+
+enum RecallFailure: Sendable {
+    case offSpace, permission, unavailable
 }
 
 private enum WindowAvailability {
@@ -78,8 +83,10 @@ extension WindowService {
     }
 
     func recall(_ group: [Placement]) async throws -> RecallResult {
-        guard let main = group.first, availability(main) == .available else {
-            throw WindowProblem.noGroup
+        guard let main = group.first else { throw WindowProblem.noGroup }
+        if let failure = Self.failure(for: availability(main)) {
+            return RecallResult(returned: 0, offSpace: 0, permission: 0, unavailable: 0,
+                                mainFailure: failure, focused: false)
         }
         try Task.checkCancellation()
         let window = main.before.window
@@ -87,7 +94,10 @@ extension WindowService {
         AXUIElementSetMessagingTimeout(app, 0.18)
         // 激活可能同时前置同一 App 的其他文档。先完成激活，再按组内顺序前置。
         if let running = NSRunningApplication(processIdentifier: window.pid), !running.isActive {
-            guard focus(window, in: app), availability(main) == .available else { throw WindowProblem.noGroup }
+            guard focus(window, in: app) else {
+                return RecallResult(returned: 0, offSpace: 0, permission: 0, unavailable: 0,
+                                    mainFailure: .unavailable, focused: false)
+            }
             try Task.checkCancellation()
             AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
             for _ in 0..<5 {
@@ -95,7 +105,7 @@ extension WindowService {
                 try await Task.sleep(for: .milliseconds(20))
             }
         }
-        var returned = 1
+        var returned = 0
         var offSpace = 0
         var permission = 0
         var unavailable = 0
@@ -114,7 +124,10 @@ extension WindowService {
                 returned += 1
             }
         }
-        guard availability(main) == .available else { throw WindowProblem.noGroup }
+        if let failure = Self.failure(for: availability(main)) {
+            return RecallResult(returned: returned, offSpace: offSpace, permission: permission,
+                                unavailable: unavailable, mainFailure: failure, focused: false)
+        }
         try Task.checkCancellation()
         let raised = focus(window, in: app)
         // 后台 App 也可能报告自己的焦点窗。等系统完成跨应用激活，再核对两端。
@@ -122,12 +135,21 @@ extension WindowService {
             try Task.checkCancellation()
             if raised, NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid,
                app.child(kAXFocusedWindowAttribute).map({ CFEqual($0, window.element) }) == true {
-                return RecallResult(returned: returned, offSpace: offSpace, permission: permission,
-                                    unavailable: unavailable, focused: true)
+                return RecallResult(returned: returned + 1, offSpace: offSpace, permission: permission,
+                                    unavailable: unavailable, mainFailure: nil, focused: true)
             }
             if attempt < 5 { try await Task.sleep(for: .milliseconds(25)) }
         }
         return RecallResult(returned: returned, offSpace: offSpace, permission: permission,
-                            unavailable: unavailable, focused: false)
+                            unavailable: unavailable, mainFailure: nil, focused: false)
+    }
+
+    private static func failure(for availability: WindowAvailability) -> RecallFailure? {
+        switch availability {
+        case .available: nil
+        case .offSpace: .offSpace
+        case .permission: .permission
+        case .unavailable: .unavailable
+        }
     }
 }

@@ -358,9 +358,9 @@ actor WindowService {
         guard placements.contains(where: { $0.desktopID == nil }) else { return placements }
         let desktop = DesktopWindow.current()
         return placements.map { item in
-            guard item.desktopID == nil else { return item }
             var identified = item
-            identified.desktopID = desktop.uniqueID(for: Snapshot(window: item.before.window, frame: item.after))
+            let current = Snapshot(window: item.before.window, frame: item.after)
+            identified.desktopID = desktop.uniqueID(for: current) ?? item.desktopID
             return identified
         }
     }

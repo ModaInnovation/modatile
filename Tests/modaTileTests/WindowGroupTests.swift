@@ -36,7 +36,8 @@ struct WindowGroupTests {
     }
 
     @Test func recallStatusKeepsPartialResultsVisible() {
-        let result = RecallResult(returned: 2, offSpace: 1, permission: 1, unavailable: 0, focused: true)
+        let result = RecallResult(returned: 2, offSpace: 1, permission: 1, unavailable: 0,
+                                  mainFailure: nil, focused: true)
         #expect(result.returned == 2)
         #expect(result.offSpace == 1)
         #expect(result.permission == 1)
