@@ -14,10 +14,10 @@
   <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-Hold <kbd>Shift</kbd> and drag a window by its title bar. Move the pointer over a zone in the layout panel to preview the new position, then release the mouse. Try placing your browser in the left two-thirds of the screen. When you drag Notes, a blue dot suggests the remaining third on the right.
+Hold <kbd>Shift</kbd> and drag a window by its title bar. Move the pointer over a zone in the layout panel to preview the new position, then release the mouse. Try placing your browser in the left two-thirds of the screen. Drag Notes into the remaining third on the right.
 
 <p align="center">
-  <img src="Docs/layouts-en.webp" width="560" alt="modaTile showing a window in the left two-thirds of a display and the five available layouts.">
+  <img src="Docs/layouts-en.webp" width="560" alt="modaTile showing a window in the left two-thirds of a display and the six available layouts.">
 </p>
 
 [Install](#installation) · [Controls](#controls) · [Updates](#updates) · [Build from source](#build-from-source)
@@ -26,7 +26,7 @@ Hold <kbd>Shift</kbd> and drag a window by its title bar. Move the pointer over 
 
 1. [Download the latest DMG](https://github.com/ModaInnovation/modatile/releases/latest), open it and drag **modaTile** to **Applications**.
 2. Open modaTile from **Applications**. The current release is self-signed and has not been notarized by Apple. If macOS blocks the first launch, go to **System Settings → Privacy & Security** and choose **Open Anyway** for modaTile.
-3. In **Settings → Layouts**, move the pointer over the sample layouts to try them. Choose **Open System Settings** to allow modaTile to move and resize windows in other apps.
+3. In **Settings → Layouts**, move the pointer over the sample layouts to try them. Press ⌃⌥T in the app you want to arrange. On macOS 27.3 and later, choose **Allow this app** to request access to just that app. On earlier versions, choose **Open System Settings**.
 
 The permission appears under **Privacy & Security**. Its name depends on your macOS version.
 
@@ -50,7 +50,9 @@ modaTile follows the order of **Preferred Languages** in **System Settings → G
 | Cancel | Press Esc or release the mouse outside the zones to return the window to its original position. |
 | Undo | Press ⌃⌥Z or choose **Undo last placement** in the menu bar. If you moved the window manually afterward, modaTile keeps its new position. |
 
-Choose from 11 positions across **Halves**, **Wide left**, **Wide right**, **Quarters** and **Fill**. When you place a second window on the same display, a blue dot suggests where to place it. Exit full screen before tiling. Some apps enforce a minimum size or resize in fixed increments.
+Choose from 13 positions across **Halves**, **Wide left**, **Wide right**, **Stack**, **Quarters** and **Fill**. Stack comes first on portrait displays. Exit full screen before tiling. For apps with a custom title bar, drag an empty part of the bar or press ⌃⌥T.
+
+A blue dot suggests a complementary zone when the second window has fit that size. For unknown sizes, select a zone to try it. If an app's minimum size would close the gap, modaTile puts the second window back and offers a preview of an adjusted split. Confirm to resize both windows, or press Esc to cancel. If the windows need more width, try stacking them. ⌃⌥Z undoes a confirmed adjustment for both windows.
 
 Open **Settings** from the menu bar to change the drag modifier, adjust window spacing from 0 to 32 points, set global shortcuts or launch at login. modaTile draws previews locally and uses the macOS Accessibility API to read and set window positions and sizes.
 

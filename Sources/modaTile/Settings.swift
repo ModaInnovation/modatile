@@ -192,7 +192,7 @@ private struct GeneralSettings: View {
                         .animation(reducedMotion ? nil : .easeOut(duration: 0.15), value: tile)
                 }
                 DemoPalette(tile: $tile).id(AppLocale.shared.language)
-                    .frame(width: 494, height: 106).scaleEffect(0.86, anchor: .bottom)
+                    .frame(width: 588, height: 106).scaleEffect(0.86, anchor: .bottom)
                     .shadow(color: .black.opacity(0.18), radius: 12, y: 3).padding(.bottom, 12)
             }
             .frame(height: 251).clipShape(RoundedRectangle(cornerRadius: 15))
@@ -203,8 +203,8 @@ private struct GeneralSettings: View {
                     if app.access == .full {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success)
                     } else {
-                        Button(tr("打开系统设置", "Open System Settings")) {
-                            if !WindowAccess.openSettings() {
+                        Button(accessButton) {
+                            if !WindowAccess.openSettings(for: app.accessTarget?.bundleIdentifier) {
                                 app.message = tr("请手动打开系统设置。", "Open System Settings manually.")
                             }
                         }.buttonStyle(ActionStyle(prominent: true))
@@ -240,11 +240,22 @@ private struct GeneralSettings: View {
         }
     }
 
+    private var accessButton: String {
+        if AccessPane.current == .protection, app.accessTarget?.bundleIdentifier != nil {
+            return tr("允许访问此 App", "Allow this app")
+        }
+        return tr("打开系统设置", "Open System Settings")
+    }
+
     private var permissionGuide: String {
         let pane = AccessPane.current.name
         if AccessPane.current == .protection {
-            return tr("在「隐私与安全 → \(pane)」中点「＋」添加 modaTile，选择要控制的 App，或选择「覆盖系统保护」允许控制所有 App。",
-                      "In Privacy & Security → \(pane), add modaTile with +. Select the apps to arrange, or allow access to all apps.")
+            if let name = app.accessTarget?.localizedName, app.accessTarget?.bundleIdentifier != nil {
+                return tr("允许 modaTile 移动「\(name)」的窗口并调整大小。本次仅申请这个 App 的控制权限。",
+                          "Allow modaTile to move and resize windows in \(name). This request covers just this app.")
+            }
+            return tr("在「隐私与安全 → \(pane)」中添加 modaTile，选择允许移动窗口和调整大小的 App。",
+                      "Add modaTile in Privacy & Security → \(pane). Choose the apps whose windows modaTile can move and resize.")
         }
         return tr("在「隐私与安全 → \(pane)」中开启 modaTile，以便移动窗口和调整大小。",
                   "Enable modaTile in Privacy & Security → \(pane) to move and resize windows.")

@@ -22,7 +22,11 @@ struct LayoutTests {
                         #expect(pair.pair == tile)
                         let other = pair.frame(in: bounds, gap: gap)
                         #expect(position.union(other) == expected)
-                        #expect(position.width + other.width + gap == expected.width)
+                        if tile.stacked {
+                            #expect(position.height + other.height + gap == expected.height)
+                        } else {
+                            #expect(position.width + other.width + gap == expected.width)
+                        }
                     }
                 }
                 #expect(Tile.fill.frame(in: bounds, gap: gap) == expected)
@@ -51,7 +55,11 @@ struct LayoutTests {
     @Test func testPalette() {
         let geometry = PaletteGeometry(width: 494)
         #expect(Tile.groups.flatMap { $0 } == Tile.allCases)
-        #expect(Tile.allCases.count == 11)
+        #expect(Tile.allCases.count == 13)
+        let portrait = PaletteGeometry(width: 588, portrait: true)
+        #expect(portrait.groups.first == [.top, .bottom])
+        #expect(portrait.hit(CGPoint(x: 42, y: 60)) == .bottom)
+        #expect(Tile.fill.neighbor(.right, portrait: true) == .top)
         for (index, tiles) in Tile.groups.enumerated() {
             for tile in tiles {
                 let shape = tile.frame(in: geometry.group(index), gap: 3)
@@ -113,6 +121,25 @@ struct LayoutTests {
         #expect(!Tile.narrowRight.fits(beside: clamped, in: area, gap: 10))
         let left = Tile.left.frame(in: area, gap: 0)
         #expect(Tile.right.fits(beside: left, in: area, gap: 0))
+    }
+
+    @Test func measuredWindowLimits() throws {
+        let first = CGSize(width: 720, height: 180), second = CGSize(width: 500, height: 180)
+        for (width, leading) in [(1530, 1000), (1512, 982), (1440, 910), (1280, 750), (1200, 1180)] {
+            let area = CGRect(x: -960, y: -145, width: width, height: 760)
+            for tile in [Tile.wideLeft, .wideRight] {
+                let split = try #require(Split.plan(tile: tile, area: area, gap: 10, first: first, second: second))
+                #expect(split.tile.stacked == (width == 1200))
+                #expect(split.first.width == CGFloat(leading))
+                #expect(split.second.width == (width == 1200 ? 1180 : 500))
+                #expect(split.first.height == (width == 1200 ? 365 : 740))
+                #expect(split.accepts(split.first, split.second, in: area, gap: 10))
+                let shifted = split.second.offsetBy(dx: tile.rightAligned ? 6 : -6, dy: 0)
+                #expect(!split.accepts(split.first, shifted, in: area, gap: 10))
+            }
+        }
+        let small = CGRect(x: 0, y: 0, width: 1200, height: 360)
+        #expect(Split.plan(tile: .left, area: small, gap: 10, first: first, second: second) == nil)
     }
 
     @Test func testAccessAndDefaults() {

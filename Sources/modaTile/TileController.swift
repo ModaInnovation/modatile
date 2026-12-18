@@ -11,6 +11,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     private var menuApp: NSRunningApplication?
     @Published var page: SettingsPage = .general
     @Published private(set) var access = WindowAccess.current()
+    @Published private(set) var accessTarget: NSRunningApplication?
     @Published private(set) var login = SMAppService.mainApp.status
     @Published var message = ""
     @Published var trigger = Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .shift {
@@ -29,10 +30,14 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     func applicationDidFinishLaunching(_ notification: Notification) {
         placement.trigger = trigger
         placement.gap = CGFloat(gap)
-        placement.needsAccess = { [weak self] in
+        placement.needsAccess = { [weak self] app in
             self?.page = .general
             self?.showSettings()
-            self?.message = tr("请将目标 App 加入授权范围。", "Allow access to the app you want to arrange.")
+            self?.accessTarget = app
+        }
+        placement.layoutShortcut = { [weak self] in
+            guard let keys = self?.shortcuts, !keys.failed.contains(.layout) else { return nil }
+            return keys.bindings[.layout]?.display
         }
         shortcuts.perform = { [weak self] action in
             guard let self else { return }
@@ -98,6 +103,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     func refresh() {
         refreshLanguage()
         access = WindowAccess.current()
+        if access.permits(accessTarget?.bundleIdentifier) { accessTarget = nil }
         login = SMAppService.mainApp.status
         message = ""
     }
@@ -115,6 +121,9 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
 
     @objc func showSettings() {
         placement.cancel()
+        if let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() {
+            accessTarget = app
+        }
         refresh()
         if settings == nil {
             settings = SettingsWindow(controller: self)

@@ -2,14 +2,21 @@ import AppKit
 
 enum Tile: Int, CaseIterable {
     case left, right, wideLeft, narrowRight, narrowLeft, wideRight
-    case topLeft, topRight, bottomLeft, bottomRight, fill
+    case top, bottom, topLeft, topRight, bottomLeft, bottomRight, fill
 
     static let groups: [[Tile]] = [
         [.left, .right], [.wideLeft, .narrowRight], [.narrowLeft, .wideRight],
-        [.topLeft, .topRight, .bottomLeft, .bottomRight], [.fill],
+        [.top, .bottom], [.topLeft, .topRight, .bottomLeft, .bottomRight], [.fill],
     ]
-    static var titles: [String] {
-        [tr("对半", "Halves"), tr("左宽", "Wide left"), tr("右宽", "Wide right"), tr("四角", "Quarters"), tr("填满", "Fill")]
+    var groupName: String {
+        switch self {
+        case .left, .right: tr("左右", "Halves")
+        case .wideLeft, .narrowRight: tr("左宽", "Wide left")
+        case .narrowLeft, .wideRight: tr("右宽", "Wide right")
+        case .top, .bottom: tr("上下", "Stack")
+        case .fill: name
+        default: tr("四角", "Quarters")
+        }
     }
 
     var name: String {
@@ -20,6 +27,8 @@ enum Tile: Int, CaseIterable {
         case .narrowRight: tr("右侧 ⅓", "Right ⅓")
         case .narrowLeft: tr("左侧 ⅓", "Left ⅓")
         case .wideRight: tr("右侧 ⅔", "Right ⅔")
+        case .top: tr("上半屏", "Top half")
+        case .bottom: tr("下半屏", "Bottom half")
         case .topLeft: tr("左上角", "Top left")
         case .topRight: tr("右上角", "Top right")
         case .bottomLeft: tr("左下角", "Bottom left")
@@ -36,12 +45,23 @@ enum Tile: Int, CaseIterable {
         case .narrowRight: .wideLeft
         case .wideRight: .narrowLeft
         case .narrowLeft: .wideRight
+        case .top: .bottom
+        case .bottom: .top
         default: nil
         }
     }
 
     func fits(beside occupied: CGRect, in area: CGRect, gap: CGFloat) -> Bool {
-        !frame(in: area, gap: gap).overlaps(occupied)
+        preservesGap(between: frame(in: area, gap: gap), and: occupied, gap: gap)
+    }
+
+    var stacked: Bool { self == .top || self == .bottom }
+
+    func preservesGap(between own: CGRect, and other: CGRect, gap: CGFloat) -> Bool {
+        if stacked {
+            return bottomAligned ? own.minY >= other.maxY + gap : other.minY >= own.maxY + gap
+        }
+        return rightAligned ? own.minX >= other.maxX + gap : other.minX >= own.maxX + gap
     }
 
     var rightAligned: Bool {
@@ -50,7 +70,7 @@ enum Tile: Int, CaseIterable {
         default: false
         }
     }
-    var bottomAligned: Bool { self == .bottomLeft || self == .bottomRight }
+    var bottomAligned: Bool { self == .bottom || self == .bottomLeft || self == .bottomRight }
 
     // 窗口和缩略图共用同一分割点。这里采用左上角原点，间距包含四周留白。
     func frame(in bounds: CGRect, gap: CGFloat) -> CGRect {
@@ -66,16 +86,18 @@ enum Tile: Int, CaseIterable {
         let divider = area.minX + ((area.width - padding) * share).rounded()
         let x = rightAligned ? divider + padding : area.minX
         let width = (rightAligned ? area.maxX : divider) - x
-        if pair != nil { return CGRect(x: x, y: area.minY, width: width, height: area.height) }
+        if pair != nil && !stacked { return CGRect(x: x, y: area.minY, width: width, height: area.height) }
         let middle = area.minY + ((area.height - padding) / 2).rounded()
         let y = bottomAligned ? middle + padding : area.minY
-        return CGRect(x: x, y: y, width: width, height: (bottomAligned ? area.maxY : middle) - y)
+        return CGRect(x: stacked ? area.minX : x, y: y, width: stacked ? area.width : width,
+                      height: (bottomAligned ? area.maxY : middle) - y)
     }
 
-    func neighbor(_ direction: Direction) -> Tile {
+    func neighbor(_ direction: Direction, portrait: Bool = false) -> Tile {
         switch direction {
         case .up, .down:
             switch self {
+            case .top, .bottom: return direction == .up ? .top : .bottom
             case .topLeft, .bottomLeft: return direction == .up ? .topLeft : .bottomLeft
             case .topRight, .bottomRight: return direction == .up ? .topRight : .bottomRight
             default: return pair ?? (direction == .up ? .topRight : .bottomRight)
@@ -83,9 +105,10 @@ enum Tile: Int, CaseIterable {
         case .left, .right:
             if self == .topRight && direction == .right { return .fill }
             if self == .bottomRight && direction == .right { return .fill }
-            if self == .bottomLeft && direction == .left { return .wideRight }
-            let count = Tile.allCases.count
-            return Tile.allCases[(rawValue + (direction == .right ? 1 : -1) + count) % count]
+            let order = PaletteGeometry(width: 0, portrait: portrait).groups.flatMap { $0 }
+            let start: Tile = self == .bottomLeft && direction == .left ? .topLeft : self
+            guard let index = order.firstIndex(of: start) else { return self }
+            return order[(index + (direction == .right ? 1 : -1) + order.count) % order.count]
         }
     }
 }
@@ -110,7 +133,7 @@ struct Display: Equatable {
             let intersection = display.flipped(display.frame).intersection(axFrame)
             return intersection.isNull ? 0 : intersection.width * intersection.height
         }
-        return displays.max { overlap($0) < overlap($1) }
+        return displays.filter { overlap($0) > 0 }.max { overlap($0) < overlap($1) }
     }
 
     @MainActor static func current() -> [Display] {
@@ -134,13 +157,21 @@ struct Display: Equatable {
 
 struct PaletteGeometry {
     let width: CGFloat
+    var portrait = false
+    var groups: [[Tile]] {
+        var groups = Tile.groups
+        if portrait, let index = groups.firstIndex(where: { $0.contains(.top) }) {
+            groups.insert(groups.remove(at: index), at: 0)
+        }
+        return groups
+    }
     var size: CGSize { CGSize(width: width, height: 106) }
     func group(_ index: Int) -> CGRect {
         let step = (width - 24) / CGFloat(Tile.groups.count)
         return CGRect(x: 12 + CGFloat(index) * step + 4, y: 12, width: step - 8, height: 60).integral
     }
     func hit(_ point: CGPoint) -> Tile? {
-        for (index, tiles) in Tile.groups.enumerated() {
+        for (index, tiles) in groups.enumerated() {
             let area = group(index)
             guard area.contains(point) else { continue }
             return tiles.first { $0.frame(in: area, gap: 3).insetBy(dx: -2, dy: -2).contains(point) }

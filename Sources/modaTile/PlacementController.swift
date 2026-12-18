@@ -49,13 +49,16 @@ final class PlacementController {
     private var keyboardTarget: Snapshot?
     private var generation = 0
     private var applying = false
-    private var last: Placement?
-    var needsAccess: (() -> Void)?
+    private var history: [Placement] = []
+    private var last: Placement? { history.count == 1 ? history.first : nil }
+    var needsAccess: ((NSRunningApplication?) -> Void)?
+    var layoutShortcut: (() -> String?)?
     var gap: CGFloat = 10
     var trigger: Trigger = .shift
-    var canUndo: Bool { last != nil && !applying }
+    var canUndo: Bool { !history.isEmpty && !applying }
 
     init() {
+        panel.onAdjust = { [weak self] request in self?.adjust(request) }
         panel.onCancel = { [weak self] in self?.cancel() }
         panel.onSelect = { [weak self] tile in self?.confirm(tile) }
     }
@@ -85,7 +88,6 @@ final class PlacementController {
 
     func screenChanged() {
         cancel()
-        if let last, !Display.current().contains(last.display) { self.last = nil }
     }
 
     func cancel() {
@@ -99,9 +101,11 @@ final class PlacementController {
         panel.dismiss()
     }
 
-    private func report(_ error: Error, on display: Display? = nil) {
-        if let problem = error as? WindowProblem, problem == .permission { needsAccess?(); return }
-        feedback.show(error.localizedDescription, on: display)
+    private func report(_ error: Error, on display: Display? = nil, app: NSRunningApplication? = nil, drag: Bool = false) {
+        if let problem = error as? WindowProblem, problem == .permission { needsAccess?(app); return }
+        var message = error.localizedDescription
+        if drag, let combo = layoutShortcut?() { message += tr("可试试 \(combo)。", " Try \(combo).") }
+        feedback.show(message, on: display)
     }
 
     func choose(for app: NSRunningApplication?) {
@@ -115,21 +119,21 @@ final class PlacementController {
             do {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
                 guard current == generation, let screen = Display.containing(target.frame, in: Display.current()) else { return }
-                let suggestion = await windows.suggestion(last, for: target.window, on: screen, gap: gap)
+                let suggestion = await windows.suggestion(last, for: target, on: screen, gap: gap)
                 guard current == generation else { return }
                 keyboardTarget = target
                 let mouse = NSEvent.mouseLocation
                 let anchor = screen.visible.contains(mouse) ? mouse : CGPoint(x: screen.visible.midX, y: screen.visible.midY)
                 panel.present(on: screen, near: anchor, dragging: false, gap: gap, suggestion: suggestion)
             } catch {
-                if current == generation { report(error) }
+                if current == generation { report(error, app: app) }
             }
         }
     }
 
     private func confirm(_ tile: Tile) {
         guard let target = keyboardTarget, let display = panel.screenInfo else { return }
-        let pair = panel.suggestion == tile ? last : nil
+        let pair = last?.tile.pair == tile ? last : nil
         cancel()
         apply(target, tile: tile, screen: display, afterDrag: false, pair: pair)
     }
@@ -202,11 +206,11 @@ final class PlacementController {
                 } catch {
                     guard self.drag === drag else { return }
                     cancel()
-                    report(error, on: screen)
+                    report(error, on: screen, drag: true)
                     return
                 }
             }
-            let suggestion = await windows.suggestion(last, for: drag.original.window, on: screen, gap: gap)
+            let suggestion = await windows.suggestion(last, for: drag.original, on: screen, gap: gap)
             guard self.drag === drag, !drag.cancelled, trigger.held(NSEvent.modifierFlags),
                   let anchor = drag.anchor, screen.frame.contains(NSEvent.mouseLocation) else { return }
             drag.engaged = true
@@ -225,13 +229,13 @@ final class PlacementController {
         guard let drag else { return }
         let screen = panel.screenInfo
         let tile = panel.tile(at: point)
-        let pair = panel.suggestion == tile ? last : nil
+        let pair = last?.tile.pair == tile ? last : nil
         cancel()
         guard drag.engaged && (drag.cancelled || trigger.held(flags)) else { return }
         if !drag.cancelled, let screen, let tile {
             apply(drag.original, tile: tile, screen: screen, afterDrag: true, pair: pair)
         } else {
-            restore(drag.original, expected: nil)
+            restore(drag.original)
         }
     }
 
@@ -245,41 +249,62 @@ final class PlacementController {
             if afterDrag { try? await Task.sleep(for: .milliseconds(45)) }
             guard generation == current, Display.current().contains(screen) else { return }
             do {
-                let result = try await windows.place(target, tile: tile, display: screen, gap: gap, pairedWith: pair)
-                if !result.after.matches(target.frame) { last = result }
+                let result = try await windows.place(target, tile: tile, display: screen, gap: gap, pairedWith: pair, afterDrag: afterDrag)
+                if !result.after.matches(target.frame) { history = [result] }
                 let desired = tile.frame(in: screen.workArea, gap: gap)
                 if !result.after.matches(desired, tolerance: 3) {
                     feedback.show(tr("已按这个 App 支持的尺寸放置。", "Adjusted to the size allowed by this app."), on: screen)
                 }
-            } catch { report(error, on: screen) }
+            } catch let request as Adjustment {
+                if current == generation {
+                    feedback.orderOut(nil)
+                    panel.ask(request)
+                }
+            } catch { report(error, on: screen, drag: afterDrag) }
+        }
+    }
+
+    private func adjust(_ request: Adjustment) {
+        guard !applying, Display.current().contains(request.display) else { cancel(); return }
+        cancel()
+        let current = generation
+        applying = true
+        Task {
+            defer { applying = false }
+            do {
+                history = try await windows.apply(request)
+            } catch let revised as Adjustment {
+                if generation == current && revised.split.tile.stacked != request.split.tile.stacked {
+                    panel.ask(revised)
+                } else { report(WindowProblem.overlap) }
+            } catch { report(error, on: request.display) }
         }
     }
 
     func undo() {
         guard !applying else { return }
         cancel()
-        guard let last else { report(WindowProblem.expired); return }
-        restore(last.before, expected: last.after)
+        guard let latest = history.first else { report(WindowProblem.expired); return }
+        guard Display.current().contains(latest.display) else { report(WindowProblem.offSpace); return }
+        applying = true
+        Task {
+            defer { applying = false }
+            let failures = await windows.undo(history)
+            history = []
+            if let failure = failures.first { report(failure) }
+        }
     }
 
-    private func restore(_ target: Snapshot, expected: CGRect?) {
+    private func restore(_ target: Snapshot) {
         let current = generation
         applying = true
         Task {
             defer { applying = false }
-            var position = expected
-            if position == nil {
-                position = await windows.frame(of: target.window)
-                try? await Task.sleep(for: .milliseconds(45))
-            }
+            let position = await windows.frame(of: target.window)
+            try? await Task.sleep(for: .milliseconds(45))
             guard generation == current, let position else { return }
-            do {
-                try await windows.restore(target, ifUnchanged: position)
-                if expected != nil { last = nil }
-            } catch {
-                if expected != nil, let problem = error as? WindowProblem, problem == .changed || problem == .unavailable { last = nil }
-                report(error)
-            }
+            do { try await windows.restore(target, ifUnchanged: position) }
+            catch { report(error) }
         }
     }
 }

@@ -1,7 +1,7 @@
 import AppKit
 
 enum WindowProblem: LocalizedError {
-    case permission, unavailable, fullScreen, fixed, failed, expired, changed, restore, overlap
+    case permission, unavailable, fullScreen, fixed, failed, expired, changed, restore, overlap, offSpace
 
     var errorDescription: String? {
         switch self {
@@ -12,6 +12,7 @@ enum WindowProblem: LocalizedError {
         case .failed: tr("窗口未能移到目标位置。", "The window could not be placed.")
         case .expired: tr("没有可以撤销的布局。", "No placement to undo.")
         case .changed: tr("窗口位置已改变，已保留当前位置。", "The window has moved. Its current position was kept.")
+        case .offSpace: tr("窗口已离开当前桌面或显示器，已跳过。", "Skipped a window that left this desktop or display.")
         case .overlap: tr("窗口尺寸超过剩余空间，请选另一种布局。", "The window needs more space. Choose a different layout.")
         case .restore: tr("窗口无法恢复到原位。", "The window could not be restored.")
         }
@@ -20,7 +21,12 @@ enum WindowProblem: LocalizedError {
 
 // 所有跨进程请求都由 WindowService 串行执行。保留元素身份，避免同一个 App 的多个窗口互相替代。
 struct WindowRef: @unchecked Sendable, Equatable {
-    fileprivate let element: AXUIElement
+    let element: AXUIElement
+    var pid: pid_t {
+        var value: pid_t = 0
+        AXUIElementGetPid(element, &value)
+        return value
+    }
     static func == (lhs: Self, rhs: Self) -> Bool { CFEqual(lhs.element, rhs.element) }
 }
 
@@ -34,16 +40,9 @@ struct Placement: Sendable {
     let after: CGRect
     let display: Display
     let tile: Tile
-
-    func suggestion(for window: WindowRef, on screen: Display, current: CGRect?, gap: CGFloat) -> Tile? {
-        guard window != before.window, screen == display,
-              let current, current.matches(after), let pair = tile.pair,
-              pair.fits(beside: current, in: display.workArea, gap: gap) else { return nil }
-        return pair
-    }
 }
 
-private extension AXUIElement {
+extension AXUIElement {
     func attribute(_ key: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(self, key as CFString, &value) == .success else { return nil }
@@ -91,11 +90,12 @@ private extension AXUIElement {
 }
 
 actor WindowService {
+    private var measurements: [(window: WindowRef, minimum: CGSize, accepted: CGSize)] = []
     private let system = AXUIElementCreateSystemWide()
 
     init() { AXUIElementSetMessagingTimeout(system, 0.18) }
 
-    private func check(_ element: AXUIElement) throws {
+    func check(_ element: AXUIElement) throws {
         AXUIElementSetMessagingTimeout(element, 0.18)
         if element.attribute("AXFullScreen") as? Bool == true { throw WindowProblem.fullScreen }
         guard element.attribute(kAXRoleAttribute) as? String == kAXWindowRole,
@@ -136,10 +136,52 @@ actor WindowService {
 
     func frame(of window: WindowRef) -> CGRect? { window.element.frame }
 
-    func suggestion(_ last: Placement?, for window: WindowRef, on display: Display, gap: CGFloat) -> Tile? {
-        guard let last, last.display == display, last.before.window != window,
-              last.tile.pair != nil else { return nil }
-        return last.suggestion(for: window, on: display, current: last.before.window.element.frame, gap: gap)
+    private func minimum(_ snapshot: Snapshot) -> CGSize {
+        guard let known = measurements.first(where: { $0.window == snapshot.window }) else { return .zero }
+        return CGSize(width: min(known.minimum.width, snapshot.frame.width),
+                      height: min(known.minimum.height, snapshot.frame.height))
+    }
+
+    private func record(_ snapshot: Snapshot, target: CGRect, actual: CGRect) {
+        var size = minimum(snapshot)
+        size.width = actual.width > target.width ? actual.width : min(size.width, actual.width)
+        size.height = actual.height > target.height ? actual.height : min(size.height, actual.height)
+        measurements.removeAll { $0.window == snapshot.window }
+        if measurements.count >= 64 { measurements.removeFirst() }
+        measurements.append((snapshot.window, size, actual.size))
+    }
+
+    func suggestion(_ last: Placement?, for target: Snapshot, on display: Display, gap: CGFloat) -> Tile? {
+        guard let last, last.display == display, last.before.window != target.window,
+              let tile = last.tile.pair, let current = last.before.window.element.frame,
+              current.matches(last.after), tile.fits(beside: current, in: display.workArea, gap: gap),
+              isVisible(last.before.window, frame: current) else { return nil }
+        let zone = tile.frame(in: display.workArea, gap: gap)
+        guard let measured = measurements.first(where: { $0.window == target.window }),
+              measured.accepted.width <= zone.width, measured.accepted.height <= zone.height else { return nil }
+        return tile
+    }
+
+    func isVisible(_ window: WindowRef, frame: CGRect) -> Bool {
+        // AX 写入响应会早于窗口服务器提交下一帧。仅在两边不同步时复查。
+        for attempt in 0...4 {
+            if onDesktop(window.pid, frame: frame) { return true }
+            guard attempt < 4, window.element.frame?.matches(frame) == true else { break }
+            Thread.sleep(forTimeInterval: 0.012)
+        }
+        return false
+    }
+
+    private func onDesktop(_ pid: pid_t, frame: CGRect) -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        guard let entries = list as? [[String: Any]] else { return false }
+        return entries.contains { entry in
+            guard entry[kCGWindowOwnerPID as String] as? pid_t == pid,
+                  entry[kCGWindowLayer as String] as? Int == 0,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
+            return frame.matches(rect, tolerance: 2)
+        }
     }
 
     private func write(_ element: AXUIElement, frame: CGRect) -> CGRect? {
@@ -158,38 +200,107 @@ actor WindowService {
         try check(element)
         guard let current = element.frame else { throw WindowProblem.unavailable }
         if let expected, !current.matches(expected) { throw WindowProblem.changed }
-        if current.matches(original.frame) { return }
+        if current.matches(original.frame, tolerance: 0) { return }
         guard let actual = write(element, frame: original.frame), actual.matches(original.frame, tolerance: 2) else {
             throw WindowProblem.restore
         }
     }
 
-    func place(_ snapshot: Snapshot, tile: Tile, display: Display, gap: CGFloat,
-               pairedWith previous: Placement?) throws -> Placement {
+    private func move(_ snapshot: Snapshot, to target: CGRect, tile: Tile, display: Display) throws -> Placement {
         let element = snapshot.window.element
-        try check(element)
-        let target = tile.frame(in: display.workArea, gap: gap)
-        guard var actual = write(element, frame: target) else {
-            try restore(snapshot)
-            throw WindowProblem.failed
-        }
-        if !actual.matches(target) {
+        guard var actual = write(element, frame: target) else { throw WindowProblem.failed }
+        if !actual.matches(target, tolerance: 0) {
             // 终端常按字符对齐，部分 App 还限制最小宽度。优先保留用户选中的边。
             let origin = Self.alignedOrigin(size: actual.size, target: target, tile: tile, area: display.workArea)
             element.position(origin)
             guard let adjusted = element.frame, abs(adjusted.minX - origin.x) <= 3,
                   abs(adjusted.minY - origin.y) <= 3, display.workArea.intersects(adjusted) else {
-                try restore(snapshot)
                 throw WindowProblem.failed
             }
             actual = adjusted
         }
-        if let previous, previous.before.window != snapshot.window, let occupied = previous.before.window.element.frame,
-           occupied.matches(previous.after), actual.overlaps(occupied) {
-            try restore(snapshot)
-            throw WindowProblem.overlap
-        }
+        record(snapshot, target: target, actual: actual)
         return Placement(before: snapshot, after: actual, display: display, tile: tile)
+    }
+
+    func adjustment(_ first: Snapshot, _ second: Snapshot, tile: Tile, display: Display, gap: CGFloat) throws -> Adjustment {
+        guard let split = Split.plan(tile: tile, area: display.workArea, gap: gap,
+                                     first: minimum(first), second: minimum(second)) else { throw WindowProblem.overlap }
+        return Adjustment(first: first, second: second, display: display, gap: gap, split: split)
+    }
+
+    func place(_ snapshot: Snapshot, tile: Tile, display: Display, gap: CGFloat,
+               pairedWith previous: Placement?, afterDrag: Bool = false) throws -> Placement {
+        try check(snapshot.window.element)
+        guard afterDrag || snapshot.window.element.frame?.matches(snapshot.frame) == true else { throw WindowProblem.changed }
+        let target = tile.frame(in: display.workArea, gap: gap)
+        do {
+            let result = try move(snapshot, to: target, tile: tile, display: display)
+            if let previous, previous.display == display, previous.tile.pair == tile,
+               previous.before.window != snapshot.window, let occupied = previous.before.window.element.frame,
+               occupied.matches(previous.after), !tile.preservesGap(between: result.after, and: occupied, gap: gap),
+               isVisible(previous.before.window, frame: occupied) {
+                let first = Snapshot(window: previous.before.window, frame: occupied)
+                throw try adjustment(first, snapshot, tile: previous.tile, display: display, gap: gap)
+            }
+            return result
+        } catch {
+            try restore(snapshot)
+            throw error
+        }
+    }
+
+    private func validate(_ snapshot: Snapshot) throws {
+        try check(snapshot.window.element)
+        guard let current = snapshot.window.element.frame, current.matches(snapshot.frame) else { throw WindowProblem.changed }
+        guard isVisible(snapshot.window, frame: current) else { throw WindowProblem.offSpace }
+    }
+
+    func apply(_ request: Adjustment) throws -> [Placement] {
+        let first = request.first, second = request.second, split = request.split
+        guard first.window != second.window, let pair = split.tile.pair else { throw WindowProblem.unavailable }
+        try validate(first)
+        try validate(second)
+        var firstResult: Placement?
+        var secondResult: Placement?
+        var touchedSecond = false
+        do {
+            let a = try move(first, to: split.first, tile: split.tile, display: request.display)
+            firstResult = a
+            try validate(second)
+            touchedSecond = true
+            let b = try move(second, to: split.second, tile: pair, display: request.display)
+            secondResult = b
+            guard first.window.element.frame?.matches(a.after) == true,
+                  second.window.element.frame?.matches(b.after) == true else { throw WindowProblem.changed }
+            guard split.accepts(a.after, b.after, in: request.display.workArea, gap: request.gap) else {
+                let revised = try adjustment(first, second, tile: split.tile, display: request.display, gap: request.gap)
+                guard revised.split != split else { throw WindowProblem.overlap }
+                throw revised
+            }
+            return [a, b]
+        } catch {
+            // 一扇窗失效时仍要独立恢复另一扇窗。
+            var failure: Error?
+            if touchedSecond {
+                do { try restore(second, ifUnchanged: secondResult?.after) } catch { failure = error }
+            }
+            try restore(first, ifUnchanged: firstResult?.after)
+            if let failure { throw failure }
+            throw error
+        }
+    }
+
+    func undo(_ placements: [Placement]) -> [WindowProblem] {
+        var failures = [WindowProblem]()
+        for placement in placements.reversed() {
+            do {
+                let target = Snapshot(window: placement.before.window, frame: placement.after)
+                try validate(target)
+                try restore(placement.before, ifUnchanged: placement.after)
+            } catch { failures.append(error as? WindowProblem ?? .restore) }
+        }
+        return failures
     }
 
     static func alignedOrigin(size: CGSize, target: CGRect, tile: Tile, area: CGRect) -> CGPoint {

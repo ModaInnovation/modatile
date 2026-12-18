@@ -31,10 +31,13 @@ enum WindowAccess {
         }
     }
 
-    @MainActor static func openSettings() -> Bool {
+    @MainActor static func openSettings(for bundleID: String?) -> Bool {
         if current() != .full {
             if #available(macOS 27.3, *) {
-                _ = check(target: allApplications, prompt: true)
+                if let bundleID, targetKey != nil, !check(target: bundleID) {
+                    _ = check(target: bundleID, prompt: true)
+                    return true
+                }
             } else {
                 let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
                 _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
