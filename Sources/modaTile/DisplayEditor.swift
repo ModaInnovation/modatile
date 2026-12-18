@@ -55,13 +55,13 @@ struct DisplayEditor: View {
                 TextField(tr("组合名称", "Group name"), text: $draft.name).textFieldStyle(.roundedBorder).frame(width: 204)
                 IconAction(title: tr("删除组合", "Delete group"), symbol: "trash") { deleting = true }.disabled(!saved)
             }
-            diagram(board, matches: matches).frame(height: 192)
+            diagram(board, matches: matches).frame(height: 210)
             ForEach($draft.slots) { $slot in
                 let screen = matches[slot.id]
                 HStack(spacing: 8) {
                     Toggle("", isOn: $slot.included).toggleStyle(.checkbox).labelsHidden()
                         .accessibilityLabel(tr("加入组合", "Include in group"))
-                    Text(position(slot)).font(.body.bold()).foregroundStyle(Theme.tint).frame(width: 18)
+                    number(slot)
                     TextField(screen?.name ?? tr("未连接", "Disconnected"), text: $slot.label)
                         .textFieldStyle(.roundedBorder).accessibilityLabel(tr("显示器名称", "Display name"))
                     if screen == nil { Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.warning) }
@@ -124,36 +124,35 @@ struct DisplayEditor: View {
         }.labelsHidden().frame(width: 182)
     }
 
+    private func number(_ slot: ScreenSlot) -> some View {
+        Text(position(slot)).font(.system(size: 11, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white).frame(width: 18, height: 18)
+            .background(slot.included ? Theme.tint : Theme.quiet, in: RoundedRectangle(cornerRadius: 5))
+    }
+
     private func diagram(_ board: Board, matches: [UUID: Display]) -> some View {
         GeometryReader { proxy in
-            let source = screens.reduce(CGRect.null) { $0.union($1.flipped($1.frame)) }
-            let scale = min((proxy.size.width - 28) / max(1, source.width), (proxy.size.height - 24) / max(1, source.height))
-            let box = CGRect(x: (proxy.size.width - source.width * scale) / 2, y: (proxy.size.height - source.height * scale) / 2,
-                             width: source.width * scale, height: source.height * scale)
+            let diagram = DisplayDiagram(screens: screens, size: proxy.size, gap: gap)
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 12).fill(Theme.well)
                 ForEach(screens, id: \.id) { display in
-                    let frame = display.flipped(display.frame).projected(from: source, into: box)
-                    RoundedRectangle(cornerRadius: 8).fill(.white)
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line, lineWidth: 2))
-                        .frame(width: max(1, frame.width - 3), height: max(1, frame.height - 3))
-                        .position(x: frame.midX, y: frame.midY)
+                    ScreenOutline(frame: diagram.screen(display))
                 }
                 ForEach(board.zones.indices, id: \.self) { index in
-                    let frame = board.zones[index].frame.projected(from: source, into: box)
-                    RoundedRectangle(cornerRadius: 5).fill(Theme.tint.opacity(0.2))
-                        .frame(width: max(1, frame.width - 5), height: max(1, frame.height - 5))
+                    let frame = diagram.zone(board.zones[index])
+                    RoundedRectangle(cornerRadius: 3.5).fill(Theme.tint.opacity(0.21))
+                        .frame(width: frame.width, height: frame.height)
                         .position(x: frame.midX, y: frame.midY)
                 }
                 ForEach(draft.slots) { slot in
                     if let screen = matches[slot.id] {
-                        let frame = screen.flipped(screen.frame).projected(from: source, into: box)
-                        Text(position(slot)).font(.headline).foregroundStyle(slot.included ? Theme.tint : Theme.quiet)
-                            .frame(width: 25, height: 25).background(.white, in: Circle())
-                            .position(x: frame.midX, y: frame.midY)
+                        let frame = diagram.screen(screen)
+                        let scale = min(1, min(frame.width, frame.height) / 36)
+                        number(slot).scaleEffect(scale)
+                            .position(x: frame.minX + 18 * scale, y: frame.minY + 18 * scale)
                     }
                 }
             }
-        }
+        }.padding(10)
+            .background(Theme.well, in: RoundedRectangle(cornerRadius: 12))
     }
 }

@@ -126,6 +126,63 @@ extension CGRect {
     }
 }
 
+// 先把实际分区扩到分隔线中心，再按示意图的尺寸留边。内外留白各自只扣一次。
+struct ZoneProjection {
+    let source: CGRect
+    let bounds: CGRect
+    let halfGap: CGFloat
+    let halfGutter: CGFloat
+
+    init(area: CGRect, gap: CGFloat, canvas: CGRect, padding: CGFloat, gutter: CGFloat) {
+        halfGap = max(0, gap.rounded()) / 2
+        source = area.insetBy(dx: halfGap, dy: halfGap)
+        halfGutter = gutter / 2
+        let inset = min(padding - halfGutter, min(canvas.width, canvas.height) / 4)
+        bounds = canvas.insetBy(dx: inset, dy: inset)
+    }
+
+    func zone(_ frame: CGRect) -> CGRect {
+        let expanded = frame.insetBy(dx: -halfGap, dy: -halfGap).projected(from: source, into: bounds)
+        let dx = min(halfGutter, expanded.width / 4)
+        let dy = min(halfGutter, expanded.height / 4)
+        return expanded.insetBy(dx: dx, dy: dy)
+    }
+}
+
+struct DisplayDiagram {
+    private let source: CGRect
+    private let bounds: CGRect
+    let gap: CGFloat
+
+    init(screens: [Display], size: CGSize, gap: CGFloat) {
+        self.gap = gap
+        let area = screens.reduce(CGRect.null) { $0.union($1.flipped($1.frame)) }
+        source = area.isEmpty ? CGRect(x: 0, y: 0, width: 1, height: 1) : area
+        let scale = min(size.width / source.width, size.height / source.height)
+        let width = source.width * scale, height = source.height * scale
+        bounds = CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+    }
+
+    func screen(_ display: Display) -> CGRect {
+        let rect = display.flipped(display.frame).projected(from: source, into: bounds)
+        let inset = min(4, min(rect.width, rect.height) / 8)
+        return rect.insetBy(dx: inset, dy: inset)
+    }
+
+    func zone(_ item: Zone) -> CGRect {
+        let area: CGRect
+        let canvas: CGRect
+        if let span = DisplayGroup.canvasArea(item.screens) {
+            area = span
+            canvas = span.projected(from: source, into: bounds).insetBy(dx: 4, dy: 4)
+        } else {
+            area = item.display.workArea
+            canvas = screen(item.display)
+        }
+        return ZoneProjection(area: area, gap: gap, canvas: canvas, padding: 5, gutter: 2).zone(item.frame)
+    }
+}
+
 @MainActor final class Templates: ObservableObject {
     private let defaults: UserDefaults
     @Published var groups: [DisplayGroup] {
@@ -185,26 +242,29 @@ struct Board: Identifiable, Sendable {
     let id: UUID
     let title: String
     let displays: [Display]
+    let gap: CGFloat
     var labels: [CGDirectDisplayID: String] = [:]
     var zones: [Zone]
     var problem: String?
 
-    init(id: UUID, title: String, displays: [Display], zones: [Zone], problem: String?) {
+    init(id: UUID, title: String, displays: [Display], gap: CGFloat, zones: [Zone], problem: String?) {
         self.id = id
         self.title = title
         self.displays = displays
+        self.gap = gap
         self.zones = zones
         self.problem = problem
     }
 
     func blocked(_ message: String) -> Board {
-        Board(id: id, title: title, displays: displays, zones: [], problem: message)
+        Board(id: id, title: title, displays: displays, gap: gap, zones: [], problem: message)
     }
 
     init(_ template: Template, on display: Display, gap: CGFloat) {
         id = template.id
         title = template.title
         displays = [display]
+        self.gap = gap
         let result = template.geometry(in: display.workArea, gap: gap)
         zones = result.fits ? result.cells.map { Zone(display: display, frame: $0.frame) } : []
         problem = result.fits ? nil : tr("此屏幕放不下该布局。", "Layout too large for this display.")

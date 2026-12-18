@@ -98,7 +98,7 @@ struct DisplayGroup: Codable, Equatable, Identifiable, Sendable {
         let matches = matched(to: screens)
         let enabled = slots.filter(\.included)
         let displays = enabled.compactMap { matches[$0.id] }
-        var result = Board(id: id, title: name, displays: displays, zones: [], problem: nil)
+        var result = Board(id: id, title: name, displays: displays, gap: gap, zones: [], problem: nil)
         guard !enabled.isEmpty else { return result.blocked(tr("请选择显示器。", "Select a display.")) }
         guard displays.count == enabled.count else {
             return result.blocked(tr("组合中的显示器未连接或无法识别。", "A display is missing or could not be identified."))

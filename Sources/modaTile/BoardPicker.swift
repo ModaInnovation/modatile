@@ -155,17 +155,12 @@ struct BoardView: View {
 
     private var map: some View {
         GeometryReader { proxy in
-            let source = picker.board.displays.reduce(CGRect.null) { $0.union($1.workArea) }
-            let scale = min(proxy.size.width / source.width, proxy.size.height / source.height)
-            let bounds = CGRect(x: (proxy.size.width - source.width * scale) / 2, y: (proxy.size.height - source.height * scale) / 2,
-                                width: source.width * scale, height: source.height * scale)
+            let diagram = DisplayDiagram(screens: picker.board.displays, size: proxy.size, gap: picker.board.gap)
             ForEach(picker.board.displays, id: \.id) { display in
-                let rect = display.workArea.projected(from: source, into: bounds)
-                RoundedRectangle(cornerRadius: 8).fill(Theme.well).frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
+                ScreenOutline(frame: diagram.screen(display))
             }
             ForEach(picker.board.zones.indices, id: \.self) { index in
-                let rect = picker.board.zones[index].frame.projected(from: source, into: bounds)
+                let rect = diagram.zone(picker.board.zones[index])
                 let active = index == picker.slot
                 let chosen = picker.assigned[index]
                 let color = active ? Theme.tint : chosen == nil ? Theme.quiet : linked
@@ -176,9 +171,9 @@ struct BoardView: View {
                             Text(verbatim: name(chosen)).font(.caption).lineLimit(1).truncationMode(.middle)
                         }
                     }.foregroundStyle(color).padding(3)
-                        .frame(width: max(1, rect.width - 3), height: max(1, rect.height - 3)).clipped()
-                        .background(chosen == nil && !active ? Color.white : color.opacity(0.11), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color.opacity(active ? 1 : 0.3), lineWidth: active ? 2 : 1))
+                        .frame(width: rect.width, height: rect.height).clipped()
+                        .background(color.opacity(active ? 0.15 : 0.09), in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(active ? Theme.tint : .clear, lineWidth: 1.5))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).position(x: rect.midX, y: rect.midY)
                     .help(picker.board.labels[picker.board.zones[index].display.id] ?? picker.board.zones[index].display.name)

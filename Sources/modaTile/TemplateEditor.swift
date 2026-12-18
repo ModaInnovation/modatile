@@ -79,33 +79,35 @@ struct TemplateEditor: View {
 
     private func canvas(_ geometry: TemplateGeometry) -> some View {
         GeometryReader { proxy in
-            let bounds = CGRect(origin: .zero, size: proxy.size).insetBy(dx: 6, dy: 6)
+            let projection = ZoneProjection(area: area, gap: gap, canvas: CGRect(origin: .zero, size: proxy.size),
+                                            padding: 16, gutter: 8)
             ZStack(alignment: .topLeading) {
-                Wallpaper().allowsHitTesting(false)
+                Theme.well.allowsHitTesting(false)
                 ForEach(Array(geometry.cells.enumerated()), id: \.element.id) { index, item in
-                    let rect = item.frame.projected(from: area, into: bounds).insetBy(dx: 2, dy: 2)
+                    let rect = projection.zone(item.frame)
                     let active = item.id == cell
                     Button { select(item.id) } label: {
                         VStack(spacing: 4) {
                             if rect.height >= 25 && rect.width >= 22 {
-                                Text(String(index + 1)).font(.system(size: 16, weight: .semibold))
+                                Text(String(index + 1)).font(.system(size: 19, weight: .semibold, design: .rounded))
                             }
                             if rect.height > 55 && rect.width > 108 {
-                                Text("\(Int(item.frame.width)) × \(Int(item.frame.height))").font(.caption.monospacedDigit())
+                                Text(verbatim: "\(Int(item.frame.width)) × \(Int(item.frame.height))").font(.caption.monospacedDigit())
                             }
                         }
                         .foregroundStyle(active ? Theme.tint : Theme.quiet)
                         .frame(width: max(1, rect.width), height: max(1, rect.height))
-                        .background(.white.opacity(active ? 0.96 : 0.82), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? Theme.tint : .clear, lineWidth: 2))
+                        .background(Theme.tint.opacity(active ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 8))
+                        .background(.white, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? Theme.tint : Theme.line, lineWidth: active ? 1.5 : 1))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).position(x: rect.midX, y: rect.midY)
                 }
                 ForEach(geometry.dividers) { handle in
-                    let rect = handle.line.projected(from: area, into: bounds)
+                    let rect = handle.line.projected(from: projection.source, into: projection.bounds)
                     let vertical = handle.cut.axis == .columns
-                    Capsule().fill(divider == handle.id ? Theme.tint : Theme.ink.opacity(0.65))
-                        .frame(width: vertical ? 5 : min(34, rect.width), height: vertical ? min(34, rect.height) : 5)
+                    Capsule().fill(divider == handle.id ? Theme.tint : Theme.ink.opacity(0.36))
+                        .frame(width: vertical ? 3 : min(26, rect.width), height: vertical ? min(26, rect.height) : 3)
                         .frame(width: vertical ? 13 : rect.width, height: vertical ? rect.height : 13)
                         .contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("editor"))
@@ -113,8 +115,8 @@ struct TemplateEditor: View {
                                 divider = handle.id
                                 guard hypot(event.translation.width, event.translation.height) > 1 else { return }
                                 let axis = handle.cut.axis
-                                let position = axis.start(area) + (axis.coordinate(event.location) - axis.start(bounds))
-                                    * axis.length(area) / axis.length(bounds) - axis.start(handle.area) - gap / 2
+                                let position = axis.start(projection.source) + (axis.coordinate(event.location) - axis.start(projection.bounds))
+                                    * axis.length(projection.source) / axis.length(projection.bounds) - axis.start(handle.area) - projection.halfGap
                                 library.active.cuts[handle.id] = handle.cut.setting(min(max(1, position), handle.length - 1),
                                     length: handle.length, unit: handle.cut.unit)
                             })

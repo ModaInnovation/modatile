@@ -58,11 +58,19 @@ A blue dot suggests a complementary zone when the second window has fit that siz
 
 ### Custom layouts
 
+<p align="center">
+  <img src="Docs/custom-en.webp" width="560" alt="The Development template with a 70% left pane and a right column split into 40% and 60% zones.">
+</p>
+
 In **Settings → Custom**, select a zone to split it horizontally or vertically. Drag a divider or enter a percentage or a fixed size in points for either side. Swap the two sides or merge a whole branch. Changes are saved on this Mac. The Development template gives the left window 70% of the usable width and divides the remaining column 40% above and 60% below, after spacing.
 
 Drag to the active template in the panel to move one window. For several windows, press ⌃⌥T, then L, or click **Arrange windows**. Choose a zone, then a window. Use ← → for zones, ↑ ↓ and Space to assign a window, Delete to clear a zone, and [ or ] for templates. Return applies the preview. Esc cancels. Unassigned zones stay empty. If a window exceeds its zone, modaTile attempts to roll back the group. ⌃⌥Z restores the latest group, skipping windows you moved manually.
 
 ### Display groups
+
+<p align="center">
+  <img src="Docs/groups-en.webp" width="560" alt="Example Office group with a MacBook Pro and two stacked external displays, each using a different layout.">
+</p>
 
 In **Settings → Custom → Display groups**, check the displays you want, label them, and choose a template or Fill for each. Save the group. For a folding display with two extended screens, use the numbered map to identify the upper and lower panels. A pair of matching models follows the relative order in macOS when reconnected in the same orientation. Review the map after changing the arrangement. A missing screen or deleted template makes the affected group unavailable until you reconnect or edit it.
 

@@ -26,6 +26,23 @@ struct DisplayGroupTests {
         #expect(office.board(screens: connected, templates: [], gap: 10, separateSpaces: false).problem != nil)
     }
 
+    @Test func consistentDiagramSpacing() {
+        let display = Display(id: 2, frame: CGRect(x: -1280, y: 800, width: 1280, height: 800),
+                              visible: CGRect(x: -1210, y: 812, width: 1210, height: 758), primaryTop: 800)
+        let screens = [display, screen(3, x: -1280, key: "lower")]
+        for gap: CGFloat in [0, 10, 32] {
+            let board = Board(.development, on: display, gap: gap)
+            let diagram = DisplayDiagram(screens: screens, size: CGSize(width: 580, height: 190), gap: board.gap)
+            let screenFrame = diagram.screen(display)
+            let frames = board.zones.map(diagram.zone)
+            let outer = frames.reduce(CGRect.null) { $0.union($1) }
+            #expect(outer.matches(screenFrame.insetBy(dx: 5, dy: 5), tolerance: 0.001))
+            #expect(abs(frames[1].minX - frames[0].maxX - 2) < 0.001)
+            #expect(abs(frames[2].minY - frames[1].maxY - 2) < 0.001)
+            #expect(frames[1].minX == frames[2].minX)
+        }
+    }
+
     @Test func sideBySideIdenticalIDsAndMissingDisplay() {
         let left = screen(2, x: -1280, y: 150, key: "duplicate")
         let right = screen(3, key: "duplicate")

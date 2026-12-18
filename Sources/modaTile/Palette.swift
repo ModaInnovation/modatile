@@ -64,7 +64,9 @@ final class PaletteView: NSView {
 
     func zoneFrame(_ zone: Zone) -> CGRect {
         let target = CGRect(x: 18, y: 105, width: 146, height: 68)
-        return zone.frame.projected(from: zone.display.workArea, into: target)
+        let projection = ZoneProjection(area: zone.display.workArea, gap: board?.gap ?? 0,
+                                        canvas: target, padding: 3, gutter: 2)
+        return projection.zone(zone.frame)
     }
 
     func zone(at point: CGPoint) -> Int? {
@@ -102,7 +104,7 @@ final class PaletteView: NSView {
         shell.stroke()
         if let board {
             for (index, zone) in board.zones.enumerated() {
-                let frame = zoneFrame(zone).insetBy(dx: 1, dy: 1)
+                let frame = zoneFrame(zone)
                 (index == activeZone ? accent : accent.withAlphaComponent(0.23)).setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4).fill()
             }
