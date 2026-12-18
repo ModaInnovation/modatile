@@ -48,20 +48,6 @@ final class Feedback: FloatingPanel {
     }
 }
 
-private final class OutlineView: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: 13, yRadius: 13)
-        accent.withAlphaComponent(0.18).setFill()
-        outline.fill()
-        NSColor.white.withAlphaComponent(0.85).setStroke()
-        outline.lineWidth = 4
-        outline.stroke()
-        accent.setStroke()
-        outline.lineWidth = 2.5
-        outline.stroke()
-    }
-}
-
 final class PaletteView: NSView {
     var selected: Tile? { didSet { needsDisplay = true } }
     var suggestion: Tile? { didSet { needsDisplay = true } }
@@ -148,7 +134,14 @@ final class Palette: FloatingPanel {
         }
         view.choose = { [weak self] tile in self?.onSelect?(tile) }
         outline.hasShadow = false
-        outline.contentView = OutlineView()
+        // 预览覆盖大面积 Retina 桌面，使用合成图层避免逐像素重绘阻塞鼠标事件。
+        let preview = NSView()
+        preview.wantsLayer = true
+        preview.layer?.cornerRadius = 13
+        preview.layer?.borderWidth = 3
+        preview.layer?.borderColor = accent.cgColor
+        preview.layer?.backgroundColor = accent.withAlphaComponent(0.18).cgColor
+        outline.contentView = preview
         outline.level = .init(rawValue: level.rawValue - 1)
     }
 
@@ -184,7 +177,7 @@ final class Palette: FloatingPanel {
         view.selected = tile
         guard let tile, let display = screenInfo else { outline.orderOut(nil); return }
         let target = tile.frame(in: display.workArea, gap: gap)
-        outline.setFrame(display.flipped(target), display: true)
+        outline.setFrame(display.flipped(target), display: false)
         outline.orderFrontRegardless()
     }
 

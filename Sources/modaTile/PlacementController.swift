@@ -161,7 +161,17 @@ final class PlacementController {
         guard let drag else { return }
         let point = NSEvent.mouseLocation
         let flags = NSEvent.modifierFlags
-        guard NSEvent.pressedMouseButtons & 1 != 0 else { mouseUp(at: point, flags: flags); return }
+        guard NSEvent.pressedMouseButtons & 1 != 0 else {
+            // 优先采用 mouseUp 事件里的坐标与修饰键。若系统拖动吞掉事件，按最后一次按住时的状态补交。
+            timer?.invalidate()
+            timer = nil
+            let held = drag.engaged ? trigger.flag : flags
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+                guard let self, self.drag === drag else { return }
+                self.mouseUp(at: point, flags: held)
+            }
+            return
+        }
         guard !drag.cancelled else { return }
         guard trigger.held(flags) else {
             if drag.engaged { panel.dismiss() }
