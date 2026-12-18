@@ -119,8 +119,19 @@ actor WindowService {
     }
 
     func underPointer(_ point: CGPoint, titleBarOnly: Bool = true) -> Snapshot? {
+        let root: AXUIElement
+        switch WindowAccess.current() {
+        case .basic: return nil
+        case .full: root = system
+        case .limited:
+            guard let front = DesktopWindow.current().first(where: { $0.frame.contains(point) }),
+                  let app = NSRunningApplication(processIdentifier: front.pid),
+                  WindowAccess.limited.permits(app.bundleIdentifier) else { return nil }
+            root = AXUIElementCreateApplication(front.pid)
+            AXUIElementSetMessagingTimeout(root, 0.18)
+        }
         var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+        guard AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit) == .success,
               let hit else { return nil }
         let window = hit.child(kAXWindowAttribute) ?? hit
         var pid: pid_t = 0

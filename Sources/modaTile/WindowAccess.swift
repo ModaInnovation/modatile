@@ -32,17 +32,18 @@ enum WindowAccess {
     }
 
     @MainActor static func openSettings(for bundleID: String?) -> Bool {
-        if current() != .full {
+        let access = current()
+        if access != .full {
             if #available(macOS 27.3, *) {
-                if let bundleID, targetKey != nil, !check(target: bundleID) {
+                if let bundleID, !bundleID.isEmpty, !access.permits(bundleID) {
                     _ = check(target: bundleID, prompt: true)
-                    return true
                 }
             } else {
                 let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
                 _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
             }
         }
+        // 授权提示异步出现，系统可能抑制重复请求。始终给用户提供可操作的权限页。
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
             return false
         }

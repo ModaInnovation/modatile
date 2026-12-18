@@ -57,13 +57,14 @@ final class PaletteView: NSView {
     private var tracking: NSTrackingArea?
     override var isFlipped: Bool { true }
     var portrait = false
+    var style: PaletteGeometry.Style = .keyboard
     var board: Board?
     var activeZone: Int? { didSet { needsDisplay = true } }
     var selectZone: ((Zone) -> Void)?
     var hoverZone: ((Int?) -> Void)?
 
     func zoneFrame(_ zone: Zone) -> CGRect {
-        let target = CGRect(x: 18, y: 105, width: 146, height: 68)
+        let target = geometry.templateFrame
         let projection = ZoneProjection(area: zone.display.workArea, gap: board?.gap ?? 0,
                                         canvas: target, padding: 3, gutter: 2)
         return projection.zone(zone.frame)
@@ -72,7 +73,9 @@ final class PaletteView: NSView {
     func zone(at point: CGPoint) -> Int? {
         board?.zones.firstIndex { zoneFrame($0).contains(point) }
     }
-    var geometry: PaletteGeometry { PaletteGeometry(width: bounds.width, portrait: portrait) }
+    var geometry: PaletteGeometry {
+        PaletteGeometry(width: bounds.width, portrait: portrait, style: style, hasTemplate: board != nil)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -97,7 +100,8 @@ final class PaletteView: NSView {
     override func mouseExited(with event: NSEvent) { hover?(nil) }
 
     override func draw(_ dirtyRect: NSRect) {
-        let shell = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 17, yRadius: 17)
+        let radius: CGFloat = style == .demo ? 12 : 17
+        let shell = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
         NSColor(srgbRed: 0.975, green: 0.98, blue: 1, alpha: 0.98).setFill()
         shell.fill()
         NSColor.black.withAlphaComponent(0.1).setStroke()
@@ -108,10 +112,14 @@ final class PaletteView: NSView {
                 (index == activeZone ? accent : accent.withAlphaComponent(0.23)).setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4).fill()
             }
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineBreakMode = .byTruncatingTail
-            (board.title as NSString).draw(in: CGRect(x: 178, y: 130, width: max(0, bounds.width - (selectZone == nil ? 190 : 370)), height: 19),
-                withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph])
+            if style == .drag {
+                drawTitle(board.title, below: geometry.templateFrame, active: activeZone != nil)
+            } else {
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.lineBreakMode = .byTruncatingTail
+                (board.title as NSString).draw(in: CGRect(x: 178, y: 130, width: max(0, bounds.width - 190), height: 19),
+                    withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph])
+            }
         }
         for (index, tiles) in geometry.groups.enumerated() {
             let group = geometry.group(index)
@@ -130,13 +138,20 @@ final class PaletteView: NSView {
                     NSBezierPath(ovalIn: CGRect(x: area.midX - 3.5, y: area.midY - 3.5, width: 7, height: 7)).fill()
                 }
             }
-            let text = (choice?.name ?? tiles[0].groupName) as NSString
-            let style: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: choice == nil ? NSColor.secondaryLabelColor : accent,
-            ]
-            text.draw(at: CGPoint(x: group.midX - text.size(withAttributes: style).width / 2, y: 77), withAttributes: style)
+            if style != .demo { drawTitle(choice?.name ?? tiles[0].groupName, below: group, active: choice != nil) }
         }
+    }
+
+    private func drawTitle(_ title: String, below group: CGRect, active: Bool) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byTruncatingTail
+        let bounds = CGRect(x: group.minX - 2, y: group.maxY + 4, width: group.width + 4, height: 18)
+        (title as NSString).draw(in: bounds, withAttributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: active ? accent : NSColor.secondaryLabelColor,
+            .paragraphStyle: paragraph,
+        ])
     }
 }
 
@@ -235,13 +250,15 @@ final class Palette: FloatingPanel {
         sourceOutline.orderOut(nil)
         contentView = view
         view.portrait = display.visible.height > display.visible.width
-        let geometry = PaletteGeometry(width: min(588, display.visible.width - 12))
-        var size = geometry.size
         view.board = quickLayout?(display)
+        view.style = dragging ? .drag : .keyboard
+        let width: CGFloat = dragging && view.board != nil ? 682 : 588
+        var size = PaletteGeometry(width: min(width, display.visible.width - 12), style: view.style).size
         view.activeZone = nil
-        if view.board != nil { size.height += 79 }
+        if !dragging && view.board != nil { size.height += 79 }
         if !dragging { size.height += 34 }
-        setFrame(display.panelFrame(near: point, size: size), display: true)
+        let frame = dragging ? display.dragPanelFrame(size: size) : display.panelFrame(near: point, size: size)
+        setFrame(frame, display: true)
         compare.isHidden = dragging
         arrange.isHidden = dragging
         let y = size.height - 41
@@ -252,7 +269,6 @@ final class Palette: FloatingPanel {
         outline.orderOut(nil)
         if dragging {
             orderFrontRegardless()
-            track(point)
         } else {
             makeKeyAndOrderFront(nil)
             highlight(suggestion ?? (view.portrait ? .top : .left))

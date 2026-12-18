@@ -186,20 +186,20 @@ private struct GeneralSettings: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            ZStack(alignment: .bottom) {
+            ZStack(alignment: .top) {
                 Wallpaper()
                 GeometryReader { geo in
-                    let area = CGRect(x: 0, y: 0, width: geo.size.width, height: geo.size.height - 93)
-                    let frame = tile.frame(in: area.insetBy(dx: 24, dy: 12), gap: CGFloat(app.gap) / 3)
+                    let area = CGRect(x: 28, y: 72, width: geo.size.width - 56, height: geo.size.height - 92)
+                    let frame = tile.frame(in: area, gap: CGFloat(app.gap) / 3)
                     MiniWindow(title: tile.name).frame(width: frame.width, height: frame.height)
                         .position(x: frame.midX, y: frame.midY)
                         .animation(reducedMotion ? nil : .easeOut(duration: 0.15), value: tile)
                 }
                 DemoPalette(tile: $tile).id(AppLocale.shared.language)
-                    .frame(width: 588, height: 106).scaleEffect(0.86, anchor: .bottom)
-                    .shadow(color: .black.opacity(0.18), radius: 12, y: 3).padding(.bottom, 12)
+                    .frame(width: 354, height: 48)
+                    .shadow(color: .black.opacity(0.16), radius: 7, y: 2).padding(.top, 12)
             }
-            .frame(height: 251).clipShape(RoundedRectangle(cornerRadius: 15))
+            .frame(height: 350).clipShape(RoundedRectangle(cornerRadius: 15))
             .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Theme.line))
             Instructions(keys: app.shortcuts, trigger: app.trigger)
             VStack(spacing: 0) {
@@ -207,11 +207,7 @@ private struct GeneralSettings: View {
                     if app.access == .full {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.success)
                     } else {
-                        Button(accessButton) {
-                            if !WindowAccess.openSettings(for: app.accessTarget?.bundleIdentifier) {
-                                app.message = tr("请手动打开系统设置。", "Open System Settings manually.")
-                            }
-                        }.buttonStyle(ActionStyle(prominent: true))
+                        Button(accessButton, action: app.requestAccess).buttonStyle(ActionStyle(prominent: true))
                         IconAction(title: tr("重新检测", "Refresh access"), symbol: "arrow.clockwise", action: app.refresh)
                     }
                 }
@@ -221,10 +217,10 @@ private struct GeneralSettings: View {
                         .padding(.leading, 35).padding(.bottom, 12)
                 }
                 Divider()
-                SettingRow(tr("拖动时按住", "Hold while dragging"), "cursorarrow.motionlines") {
+                SettingRow(tr("拖动时显示布局", "Show layouts while dragging"), "cursorarrow.motionlines") {
                     Picker("", selection: $app.trigger) {
                         ForEach(Trigger.allCases, id: \.self) { value in Text(value.label).tag(value) }
-                    }.labelsHidden().frame(width: 150)
+                    }.labelsHidden().frame(width: 166)
                 }
                 Divider()
                 SettingRow(tr("窗口间距", "Window spacing"), "rectangle.split.2x1", value: tr("\(app.gap) 点", "\(app.gap) pt")) {
@@ -255,8 +251,8 @@ private struct GeneralSettings: View {
         let pane = AccessPane.current.name
         if AccessPane.current == .protection {
             if let name = app.accessTarget?.localizedName, app.accessTarget?.bundleIdentifier != nil {
-                return tr("允许 modaTile 移动「\(name)」的窗口并调整大小。本次仅申请这个 App 的控制权限。",
-                          "Allow modaTile to move and resize windows in \(name). This request covers just this app.")
+                return tr("允许 modaTile 移动「\(name)」的窗口并调整大小。若未弹出提示，在「\(pane)」中添加或选中 modaTile，授权「\(name)」。",
+                          "Allow modaTile to move and resize windows in \(name). If no prompt appears, add or select modaTile in \(pane) and allow \(name).")
             }
             return tr("在「隐私与安全 → \(pane)」中添加 modaTile，选择允许移动窗口和调整大小的 App。",
                       "Add modaTile in Privacy & Security → \(pane). Choose the apps whose windows modaTile can move and resize.")
@@ -284,6 +280,7 @@ private struct DemoPalette: NSViewRepresentable {
     @Binding var tile: Tile
     func makeNSView(context: Context) -> PaletteView {
         let view = PaletteView()
+        view.style = .demo
         view.choose = { tile = $0 }
         view.hover = { if let value = $0 { tile = value } }
         return view
@@ -296,7 +293,11 @@ private struct Instructions: View {
     let trigger: Trigger
     var body: some View {
         HStack(spacing: 7) {
-            if trigger != .off {
+            if trigger == .automatic {
+                Image(systemName: "cursorarrow.motionlines").accessibilityHidden(true)
+                Text(tr("拖动标题栏，松手放入顶部小格", "Drag a title bar to a zone at the top"))
+                Spacer()
+            } else if trigger != .off {
                 KeyCap(text: trigger.label, compact: true)
                 Text(tr("拖动标题栏，在小格上松手", "Drag a title bar and release over a zone"))
                 Spacer()

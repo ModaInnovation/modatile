@@ -19,7 +19,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     @Published private(set) var accessTarget: NSRunningApplication?
     @Published private(set) var login = SMAppService.mainApp.status
     @Published var message = ""
-    @Published var trigger = Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .shift {
+    @Published var trigger = Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .automatic {
         didSet {
             UserDefaults.standard.set(trigger.rawValue, forKey: "trigger")
             placement.trigger = trigger
@@ -101,6 +101,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     func applicationDidBecomeActive(_ notification: Notification) { refresh() }
     func windowWillClose(_ notification: Notification) { shortcuts.cancel() }
     func windowDidResignKey(_ notification: Notification) { shortcuts.cancel() }
+    func windowDidBecomeKey(_ notification: Notification) { refreshAccess() }
 
     @objc private func refreshLanguage() {
         guard AppLocale.shared.refresh() else { return }
@@ -112,10 +113,23 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
 
     func refresh() {
         refreshLanguage()
-        access = WindowAccess.current()
-        if access.permits(accessTarget?.bundleIdentifier) { accessTarget = nil }
+        refreshAccess()
         login = SMAppService.mainApp.status
         message = ""
+    }
+
+    private func refreshAccess() {
+        access = WindowAccess.current()
+        if accessTarget?.isTerminated == true || access.permits(accessTarget?.bundleIdentifier) { accessTarget = nil }
+    }
+
+    func requestAccess() {
+        message = ""
+        if !WindowAccess.openSettings(for: accessTarget?.bundleIdentifier) {
+            message = tr("请手动打开「系统设置 → 隐私与安全性 → \(AccessPane.current.name)」。",
+                         "Open System Settings → Privacy & Security → \(AccessPane.current.name).")
+        }
+        refreshAccess()
     }
 
     func setLogin(_ enabled: Bool) {

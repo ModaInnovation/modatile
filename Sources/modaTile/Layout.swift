@@ -162,11 +162,19 @@ struct Display: Equatable {
         y = max(area.minY, min(y, area.maxY - size.height))
         return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
     }
+
+    func dragPanelFrame(size: CGSize) -> CGRect {
+        CGRect(x: (visible.midX - size.width / 2).rounded(), y: visible.maxY - 12 - size.height,
+               width: size.width, height: size.height)
+    }
 }
 
 struct PaletteGeometry {
+    enum Style { case keyboard, drag, demo }
     let width: CGFloat
     var portrait = false
+    var style: Style = .keyboard
+    var hasTemplate = false
     var groups: [[Tile]] {
         var groups = Tile.groups
         if portrait, let index = groups.firstIndex(where: { $0.contains(.top) }) {
@@ -174,10 +182,27 @@ struct PaletteGeometry {
         }
         return groups
     }
-    var size: CGSize { CGSize(width: width, height: 106) }
+    var size: CGSize {
+        switch style {
+        case .keyboard: CGSize(width: width, height: 106)
+        case .drag: CGSize(width: width, height: 96)
+        case .demo: CGSize(width: width, height: 48)
+        }
+    }
+
+    var templateFrame: CGRect {
+        if style == .drag { return group(Tile.groups.count) }
+        return CGRect(x: 18, y: 105, width: 146, height: 68)
+    }
+
     func group(_ index: Int) -> CGRect {
-        let step = (width - 24) / CGFloat(Tile.groups.count)
-        return CGRect(x: 12 + CGFloat(index) * step + 4, y: 12, width: step - 8, height: 60).integral
+        let count = Tile.groups.count + (style == .drag && hasTemplate ? 1 : 0)
+        let margin: CGFloat = style == .demo ? 6 : 12
+        let spacing: CGFloat = style == .demo ? 3 : 8
+        let step = (width - margin * 2) / CGFloat(count)
+        let height: CGFloat = style == .keyboard ? 60 : style == .drag ? 54 : 36
+        return CGRect(x: margin + CGFloat(index) * step + spacing / 2, y: margin,
+                      width: step - spacing, height: height).integral
     }
     func hit(_ point: CGPoint) -> Tile? {
         for (index, tiles) in groups.enumerated() {

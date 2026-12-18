@@ -1,9 +1,10 @@
 import AppKit
 
 enum Trigger: String, CaseIterable {
-    case shift, control, command, off
+    case automatic, shift, control, command, off
     var label: String {
         switch self {
+        case .automatic: tr("自动显示", "Automatic")
         case .shift: "⇧ Shift"
         case .control: "⌃ Control"
         case .command: "⌘ Command"
@@ -15,11 +16,13 @@ enum Trigger: String, CaseIterable {
         case .shift: .shift
         case .control: .control
         case .command: .command
-        case .off: []
+        case .automatic, .off: []
         }
     }
     func held(_ flags: NSEvent.ModifierFlags) -> Bool {
-        self != .off && flags.intersection([.control, .option, .shift, .command]) == flag
+        let modifiers = flags.intersection([.control, .option, .shift, .command])
+        if self == .automatic { return modifiers.isEmpty || modifiers == .shift }
+        return self != .off && modifiers == flag
     }
 }
 
@@ -31,7 +34,7 @@ final class PlacementController {
         var checking = false
         var cancelled = false
         var engaged = false
-        var anchor: CGPoint?
+        var startedUnderPanel = false
 
         init(start: CGPoint, original: Snapshot) {
             self.start = start
@@ -57,7 +60,7 @@ final class PlacementController {
     var needsAccess: ((NSRunningApplication?) -> Void)?
     var layoutShortcut: (() -> String?)?
     var gap: CGFloat = 10
-    var trigger: Trigger = .shift
+    var trigger: Trigger = .automatic
     var canUndo: Bool { !history.isEmpty && !applying }
 
     init(templates: Templates) {
@@ -264,7 +267,7 @@ final class PlacementController {
     private func mouseDown(_ event: NSEvent) {
         if panel.isVisible && !panel.dragging { cancel(); return }
         cancel()
-        guard trigger != .off, !applying, AXIsProcessTrusted(), let top = NSScreen.screens.first?.frame.maxY else { return }
+        guard trigger != .off, !applying, let top = NSScreen.screens.first?.frame.maxY else { return }
         let start = location(of: event)
         let current = generation
         Task { [self] in
@@ -301,15 +304,18 @@ final class PlacementController {
         guard trigger.held(flags) else {
             if drag.engaged { panel.dismiss() }
             drag.engaged = false
-            drag.anchor = nil
             return
         }
         guard !drag.checking else { return }
         let screens = Display.current()
         guard let screen = screens.first(where: { $0.frame.contains(point) }) else { return }
-        if drag.engaged && panel.screenInfo == screen { panel.track(point); return }
+        if drag.engaged && panel.screenInfo == screen {
+            if drag.startedUnderPanel && panel.frame.contains(point) { return }
+            drag.startedUnderPanel = false
+            panel.track(point)
+            return
+        }
         if panel.screenInfo != screen { panel.dismiss() }
-        if drag.anchor == nil || drag.engaged { drag.anchor = point }
         let pointer = CGPoint(x: point.x, y: screen.primaryTop - point.y)
         guard hypot(pointer.x - drag.start.x, pointer.y - drag.start.y) >= 3 else { return }
         drag.checking = true
@@ -328,9 +334,13 @@ final class PlacementController {
             }
             let suggestion = await windows.suggestion(last, for: drag.original, on: screen, gap: gap)
             guard self.drag === drag, !drag.cancelled, trigger.held(NSEvent.modifierFlags),
-                  let anchor = drag.anchor, screen.frame.contains(NSEvent.mouseLocation) else { return }
+                  NSEvent.pressedMouseButtons & 1 != 0, screen.frame.contains(NSEvent.mouseLocation) else { return }
             drag.engaged = true
-            panel.present(on: screen, near: anchor, dragging: true, gap: gap, suggestion: suggestion)
+            panel.present(on: screen, near: point, dragging: true, gap: gap, suggestion: suggestion)
+            // 起拖点本身位于布局条下方时，先离开再进入，避免普通移窗误吸附。
+            let start = CGPoint(x: drag.start.x, y: screen.primaryTop - drag.start.y)
+            drag.startedUnderPanel = trigger == .automatic && panel.frame.contains(start) && panel.frame.contains(NSEvent.mouseLocation)
+            if !drag.startedUnderPanel { panel.track(NSEvent.mouseLocation) }
             if escapeMonitor == nil {
                 escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
                     guard event.keyCode == 53, let self, self.drag?.engaged == true else { return }
@@ -343,19 +353,25 @@ final class PlacementController {
 
     private func mouseUp(at point: CGPoint, flags: NSEvent.ModifierFlags) {
         guard let drag else { return }
-        let screen = panel.screenInfo
-        if drag.engaged, !drag.cancelled, trigger.held(flags), let zone = panel.zone(at: point) {
+        if drag.cancelled {
+            cancel()
+            restore(drag.original)
+            return
+        }
+        guard drag.engaged, !drag.startedUnderPanel, trigger.held(flags), let screen = panel.screenInfo,
+              panel.frame.contains(point) else {
+            cancel()
+            return
+        }
+        if let zone = panel.zone(at: point) {
             placeZones([Assignment(snapshot: drag.original, zone: zone)], afterDrag: true)
             return
         }
         let tile = panel.tile(at: point)
         let pair = last?.tile.pair == tile ? last : nil
         cancel()
-        guard drag.engaged && (drag.cancelled || trigger.held(flags)) else { return }
-        if !drag.cancelled, let screen, let tile {
+        if let tile {
             apply(drag.original, tile: tile, screen: screen, afterDrag: true, pair: pair)
-        } else {
-            restore(drag.original)
         }
     }
 

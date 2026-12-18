@@ -14,7 +14,7 @@
   <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-Hold <kbd>Shift</kbd> and drag a window by its title bar. Move the pointer over a zone in the layout panel to preview the new position, then release the mouse. Try placing your browser in the left two-thirds of the screen. Drag Notes into the remaining third on the right.
+Drag a window by its title bar. A layout strip appears at the top of the display. Move the pointer over a zone to preview the new position, then release the mouse. Try placing your browser in the left two-thirds of the screen. Drag Notes into the remaining third on the right.
 
 <p align="center">
   <img src="Docs/layouts-en.webp" width="560" alt="modaTile showing a window in the left two-thirds of a display and the six available layouts.">
@@ -26,7 +26,7 @@ Hold <kbd>Shift</kbd> and drag a window by its title bar. Move the pointer over 
 
 1. [Download the latest DMG](https://github.com/ModaInnovation/modatile/releases/latest), open it and drag **modaTile** to **Applications**.
 2. Open modaTile from **Applications**. The current release is self-signed and has not been notarized by Apple. If macOS blocks the first launch, go to **System Settings → Privacy & Security** and choose **Open Anyway** for modaTile.
-3. In **Settings → Layouts**, move the pointer over the sample layouts to try them. Press ⌃⌥T in the app you want to arrange. On macOS 27.3 and later, choose **Allow this app** to request access to just that app. On earlier versions, choose **Open System Settings**.
+3. In **Settings → Layouts**, move the pointer over the sample layouts to try them. Press ⌃⌥T in the app you want to arrange. On macOS 27.3 and later, **Allow this app** requests access to that app and opens System Settings. If no prompt appears, add or select modaTile there and choose the app. On earlier versions, choose **Open System Settings**.
 
 The permission appears under **Privacy & Security**. Its name depends on your macOS version.
 
@@ -44,12 +44,12 @@ modaTile follows the order of **Preferred Languages** in **System Settings → G
 
 | Action | How to use it |
 | --- | --- |
-| Place a window | Hold ⇧ before you start dragging or press it as you drag. The panel follows the pointer between displays. Release the mouse over a zone. |
-| Move freely | Release ⇧ while you keep dragging. |
+| Place a window | Drag the title bar and release over a zone in the strip at the top of the pointer’s display. Automatic is the default. |
+| Move freely | Release outside the zones to leave the window where you dragged it. |
 | Choose a layout | Press ⌃⌥T to open the panel on the active window’s display. Use the arrow keys and press Return, or click a zone. |
 | Compare two windows | In the layout panel, press Tab or click **Pair with window**. Use ↑ and ↓ to choose a reference window and ← and → to change the split. Press Return to apply. |
 | End a comparison | Press ⌃⌥Z or choose **End comparison** in the menu bar. Windows you moved manually stay where you put them. |
-| Cancel | Press Esc or release the mouse outside the zones to return the window to its original position. |
+| Cancel | Press Esc to dismiss the panel. During a drag, release the mouse after Esc to restore the original position. |
 | Undo | Press ⌃⌥Z or choose **Undo last placement** in the menu bar. If you moved the window manually afterward, modaTile keeps its new position. |
 
 Choose from 13 positions across **Halves**, **Wide left**, **Wide right**, **Stack**, **Quarters** and **Fill**. Stack comes first on portrait displays. Exit full screen before tiling. For apps with a custom title bar, drag an empty part of the bar or press ⌃⌥T.
@@ -84,7 +84,7 @@ Start in the window you want to type in. The picker lists eligible windows on th
 
 After confirmation, modaTile checks the actual sizes, tries one correction if needed and returns focus to the main window. A change of orientation asks for confirmation. The latest placement replaces the previous undo record. Undo skips closed, unavailable or manually adjusted windows.
 
-Open **Settings** from the menu bar to change the drag modifier, adjust window spacing from 0 to 32 points, set global shortcuts or launch at login. modaTile uses macOS Accessibility to read and set window positions and sizes. It reads window titles locally when you open the comparison picker. Screen recording access is unnecessary.
+In **Settings → Layouts**, choose Automatic, require Shift, Control or Command during a drag, or turn the strip off. You can also adjust window spacing from 0 to 32 points, set global shortcuts or launch at login. modaTile uses macOS Accessibility to read and set window positions and sizes. It reads window titles locally when you open the comparison picker. Screen recording access is unnecessary.
 
 ## Updates
 

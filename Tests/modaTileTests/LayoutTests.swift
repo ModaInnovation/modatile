@@ -88,6 +88,34 @@ struct LayoutTests {
         #expect(reached == Set(Tile.allCases))
     }
 
+    @Test func testDragStrip() {
+        for display in [primary, second] {
+            for hasTemplate in [false, true] {
+                let strip = PaletteGeometry(width: hasTemplate ? 682 : 588, style: .drag, hasTemplate: hasTemplate)
+                let frame = display.dragPanelFrame(size: strip.size)
+                #expect(display.visible.contains(frame))
+                #expect(frame.midX == display.visible.midX)
+                #expect(frame.maxY == display.visible.maxY - 12)
+                for (index, tiles) in strip.groups.enumerated() {
+                    let group = strip.group(index)
+                    if hasTemplate { #expect(!group.intersects(strip.templateFrame)) }
+                    for tile in tiles {
+                        let rect = tile.frame(in: group, gap: 3)
+                        #expect(strip.hit(CGPoint(x: rect.midX, y: rect.midY)) == tile)
+                    }
+                    #expect(strip.hit(CGPoint(x: group.midX, y: 80)) == nil)
+                }
+            }
+        }
+        let demo = PaletteGeometry(width: 354, style: .demo)
+        for (index, tiles) in demo.groups.enumerated() {
+            for tile in tiles {
+                let rect = tile.frame(in: demo.group(index), gap: 3)
+                #expect(demo.hit(CGPoint(x: rect.midX, y: rect.midY)) == tile)
+            }
+        }
+    }
+
     @Test func testResizeConstraints() {
         let area = primary.workArea
         let target = Tile.bottomRight.frame(in: area, gap: 10)
@@ -109,6 +137,11 @@ struct LayoutTests {
         #expect(origin.moved(to: frame.offsetBy(dx: 49, dy: 29), pointer: pointer))
         #expect(!DragOrigin(frame: frame, point: CGPoint(x: 140, y: 290)).onTitleBar)
         #expect(Trigger.shift.held([.shift, .capsLock]))
+        #expect(Trigger.automatic.held([]))
+        #expect(Trigger.automatic.held(.shift))
+        #expect(!Trigger.automatic.held(.option))
+        #expect(!Trigger.shift.held([]))
+        #expect(!Trigger.off.held([]))
         #expect(!Trigger.shift.held([.option, .shift]))
         #expect(!Trigger.off.held([]))
     }
