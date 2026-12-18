@@ -99,13 +99,21 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { refresh() }
-    func windowWillClose(_ notification: Notification) { shortcuts.cancel() }
+    func windowWillClose(_ notification: Notification) {
+        shortcuts.cancel()
+        // 等关窗完成，避免快速重开时把刚显示的应用菜单隐藏。
+        DispatchQueue.main.async { [weak self] in
+            guard let self, settings?.isVisible != true else { return }
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
     func windowDidResignKey(_ notification: Notification) { shortcuts.cancel() }
     func windowDidBecomeKey(_ notification: Notification) { refreshAccess() }
 
     @objc private func refreshLanguage() {
         guard AppLocale.shared.refresh() else { return }
         settings?.title = SettingsWindow.localizedTitle
+        if NSApp.activationPolicy() == .regular { buildMainMenu() }
         placement.refreshLanguage()
         shortcuts.message = ""
         message = ""
@@ -153,8 +161,48 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             settings = SettingsWindow(controller: self)
             settings?.delegate = self
         }
-        settings?.makeKeyAndOrderFront(nil)
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+            buildMainMenu()
+        }
+        if settings?.isMiniaturized == true { settings?.deminiaturize(nil) }
         NSApp.activate(ignoringOtherApps: true)
+        settings?.makeKeyAndOrderFront(nil)
+    }
+
+    private func buildMainMenu() {
+        let main = NSMenu()
+        let app = NSMenu(title: "modaTile")
+        main.addItem(withTitle: app.title, action: nil, keyEquivalent: "").submenu = app
+        app.addItem(withTitle: tr("设置…", "Settings…"), action: #selector(showSettings), keyEquivalent: ",").target = self
+        app.addItem(.separator())
+        app.addItem(withTitle: tr("隐藏 modaTile", "Hide modaTile"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: tr("退出 modaTile", "Quit modaTile"), action: #selector(quit), keyEquivalent: "q").target = self
+
+        let edit = NSMenu(title: tr("编辑", "Edit"))
+        main.addItem(withTitle: edit.title, action: nil, keyEquivalent: "").submenu = edit
+        for (title, action, key) in [(tr("剪切", "Cut"), "cut:", "x"), (tr("复制", "Copy"), "copy:", "c"),
+                                     (tr("粘贴", "Paste"), "paste:", "v"), (tr("全选", "Select All"), "selectAll:", "a")] {
+            edit.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
+        }
+
+        let window = NSMenu(title: tr("窗口", "Window"))
+        main.addItem(withTitle: window.title, action: nil, keyEquivalent: "").submenu = window
+        window.addItem(withTitle: tr("最小化", "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: tr("关闭", "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(.separator())
+        for (index, page) in SettingsPage.allCases.enumerated() {
+            let item = window.addItem(withTitle: page.title, action: #selector(selectPage(_:)), keyEquivalent: String(index + 1))
+            item.target = self
+            item.representedObject = page
+        }
+        NSApp.mainMenu = main
+    }
+
+    @objc private func selectPage(_ sender: NSMenuItem) {
+        guard let selected = sender.representedObject as? SettingsPage else { return }
+        page = selected
+        if settings?.isKeyWindow != true { showSettings() }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

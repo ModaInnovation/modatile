@@ -5,10 +5,8 @@ import SwiftUI
 final class SettingsWindow: NSWindow {
     static var localizedTitle: String { tr("modaTile 设置", "modaTile Settings") }
     private static let width: CGFloat = 656
-    private unowned let controller: TileController
 
     init(controller: TileController) {
-        self.controller = controller
         let initial = CGSize(width: Self.width, height: 610)
         super.init(contentRect: CGRect(origin: .zero, size: initial),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -39,26 +37,10 @@ final class SettingsWindow: NSWindow {
         let next = CGRect(x: frame.minX, y: max(frame.maxY - height, limit.minY), width: Self.width, height: height)
         setFrame(next, display: true, animate: isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command {
-            switch event.charactersIgnoringModifiers {
-            case "w": performClose(nil); return true
-            case "q": NSApp.terminate(nil); return true
-            case let key?:
-                if let index = Int(key), (1...SettingsPage.allCases.count).contains(index) {
-                    controller.page = SettingsPage.allCases[index - 1]
-                    return true
-                }
-            default: break
-            }
-        }
-        return super.performKeyEquivalent(with: event)
-    }
 }
 
 enum SettingsPage: String, CaseIterable {
-    case general, keys, updates, custom
+    case general, keys, custom, updates
 
     var title: String {
         switch self {
@@ -143,7 +125,7 @@ private struct SettingsToolbar: View {
                                 .lineLimit(1)
                         }
                         .foregroundStyle(current ? Theme.tint : Theme.quiet)
-                        .frame(width: 90, height: 32)
+                        .frame(width: 98, height: 32)
                         .background {
                             if current {
                                 Capsule().fill(.white)
@@ -165,15 +147,6 @@ private struct SettingsToolbar: View {
             }
             .padding(3).background(Theme.well, in: Capsule())
             .animation(reducedMotion ? nil : .snappy(duration: 0.24), value: app.page)
-            Menu {
-                Button(tr("检测更新…", "Check for Updates…"), systemImage: "arrow.triangle.2.circlepath", action: app.checkUpdates)
-                Divider()
-                Button(tr("退出 modaTile", "Quit modaTile"), systemImage: "power", action: app.quit)
-            } label: {
-                Image(systemName: "ellipsis").font(.system(size: 15, weight: .bold))
-                    .frame(width: 32, height: 32).background(Theme.well, in: Circle()).contentShape(Circle())
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(Theme.quiet)
-                .help(tr("更多操作", "More")).accessibilityLabel(tr("更多操作", "More"))
         }
         .padding(.leading, 90).padding(.trailing, 21).padding(.bottom, 8)
     }
