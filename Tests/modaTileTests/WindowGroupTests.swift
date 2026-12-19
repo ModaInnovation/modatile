@@ -63,6 +63,14 @@ struct WindowGroupTests {
         #expect(history.group.count == 2)
     }
 
+    @Test func missingDisplayRemainsForPartialRecovery() {
+        var history = PlacementHistory()
+        history.record([placement(1), placement(2)], as: .layout)
+        history.finishUndo(failures: [0: .displayMissing, 1: .changed])
+        #expect(history.undo.map(\.desktopID) == [1])
+        #expect(history.group.count == 2)
+    }
+
     @Test func reselectOnlyAmongParticipatingWindows() {
         var history = PlacementHistory()
         let group = [placement(3), placement(4), placement(5)]

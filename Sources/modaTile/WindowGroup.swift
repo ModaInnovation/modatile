@@ -4,13 +4,16 @@ extension Placement {
     var current: Snapshot { Snapshot(window: before.window, frame: after, desktopID: desktopID) }
 
     mutating func trackSource(in screens: [Display]) {
-        guard let source = Display.containing(before.frame, in: screens), !requiredDisplays.contains(source) else { return }
+        guard let source = Display.containing(before.frame, in: screens),
+              !requiredDisplays.contains(where: { $0.hasSameIdentity(as: source) }) else { return }
         requiredDisplays.append(source)
     }
 
     func extending(_ original: Placement) -> Placement {
         guard before == original.current else { return self }
-        let extra = original.requiredDisplays.filter { !requiredDisplays.contains($0) }
+        let extra = original.requiredDisplays.filter { originalDisplay in
+            !requiredDisplays.contains(where: { $0.hasSameIdentity(as: originalDisplay) })
+        }
         return Placement(before: original.before, after: after, display: display, tile: tile,
                          desktopID: desktopID, requiredDisplays: requiredDisplays + extra)
     }
@@ -49,9 +52,10 @@ struct PlacementHistory {
             group.removeAll()
             needsMain = false
         }
-        // 只重试暂时缺屏或失去权限的窗口。已恢复和手动挪过的窗口都退出撤销记录。
+        // 只重试暂时缺屏、失去权限或当前不在桌面的窗口。已恢复和手动挪过的窗口都退出撤销记录。
         undo = undo.indices.compactMap { index in
-            guard let problem = failures[index], problem == .offSpace || problem == .permission else { return nil }
+            guard let problem = failures[index],
+                  problem == .offSpace || problem == .displayMissing || problem == .permission else { return nil }
             return undo[index]
         }
         if undo.isEmpty { kind = .placement }

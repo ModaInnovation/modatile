@@ -52,6 +52,23 @@ struct LayoutTests {
         #expect(Display.containing(spanning, in: [second, primary]) == primary)
     }
 
+    @Test func displayIdentitySurvivesReconnect() {
+        let connected = Display(id: 41, frame: primary.frame, visible: primary.visible, primaryTop: primary.primaryTop,
+                                key: "display-uuid", model: "external")
+        let reconnected = Display(id: 99, frame: primary.frame, visible: primary.visible, primaryTop: primary.primaryTop,
+                                  key: "display-uuid", model: "external")
+        let replacement = Display(id: 41, frame: primary.frame, visible: primary.visible, primaryTop: primary.primaryTop,
+                                  key: "other-uuid", model: "external")
+        let resized = Display(id: 99, frame: primary.frame.insetBy(dx: 0, dy: 20),
+                              visible: primary.visible.insetBy(dx: 0, dy: 20), primaryTop: primary.primaryTop,
+                              key: "display-uuid", model: "external")
+        #expect(reconnected.hasSameIdentity(as: connected))
+        #expect([reconnected].containsDisplay(connected))
+        #expect(!replacement.hasSameIdentity(as: connected))
+        #expect(!resized.hasSameGeometry(as: connected))
+        #expect(![resized].containsDisplay(connected, sameGeometry: true))
+    }
+
     @Test func testPalette() {
         let geometry = PaletteGeometry(width: 494)
         #expect(Tile.groups.flatMap { $0 } == Tile.allCases)

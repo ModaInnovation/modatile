@@ -55,6 +55,7 @@ final class PlacementController {
     private var lookup: Task<Void, Never>?
     var comparing: Bool { history.comparing }
     private var generation = 0
+    private var lastCancellationWasDisplayChange = false
     private var applying = false
     private var history = PlacementHistory()
     private var last: Placement? { history.last }
@@ -120,13 +121,18 @@ final class PlacementController {
     }
 
     func screenChanged() {
-        cancel()
+        cancel(forDisplayChange: true)
     }
 
     func cancel() {
+        cancel(forDisplayChange: false)
+    }
+
+    private func cancel(forDisplayChange: Bool) {
         lookup?.cancel()
         lookup = nil
         generation += 1
+        lastCancellationWasDisplayChange = forDisplayChange
         keyboardTarget = nil
         drag = nil
         timer?.invalidate()
@@ -134,6 +140,10 @@ final class PlacementController {
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         escapeMonitor = nil
         panel.dismiss()
+    }
+
+    private func wasCancelledByDisplayChange(_ current: Int) -> Bool {
+        current != generation && lastCancellationWasDisplayChange
     }
 
     private func report(_ error: Error, on display: Display? = nil, app: NSRunningApplication? = nil, drag: Bool = false) {
@@ -175,13 +185,16 @@ final class PlacementController {
     func continueArranging(draft: [Int: Snapshot] = [:]) {
         guard canContinue, let last, last.desktopID != nil, let continuation = history.continuation else { return }
         cancel()
-        guard continuation.board.displays.allSatisfy(Display.current().contains), continuation.board.gap == gap else {
+        let screens = Display.current()
+        guard continuation.board.displays.allSatisfy({ screens.containsDisplay($0, sameGeometry: true) }),
+              continuation.board.gap == gap,
+              let display = screens.display(matching: last.display, sameGeometry: true) else {
             report(WindowProblem.changed)
             return
         }
         let target = last.current
         keyboardTarget = target
-        openBoard(for: target, on: last.display, continuing: continuation, draft: draft)
+        openBoard(for: target, on: display, continuing: continuation, draft: draft)
     }
 
     private func suggestWindows() {
@@ -203,7 +216,8 @@ final class PlacementController {
                 // 首窗落位后再查找，快速连续拖窗或继续输入时取消建议。
                 try await Task.sleep(for: .milliseconds(110))
                 let screens = Display.current()
-                guard continuation.board.displays.allSatisfy(screens.contains), continuation.board.gap == gap else { return }
+                guard continuation.board.displays.allSatisfy({ screens.containsDisplay($0, sameGeometry: true) }),
+                      continuation.board.gap == gap else { return }
                 let list = try await windows.candidates(for: first.current, on: nil, screens: screens)
                 try Task.checkCancellation()
                 try await windows.validate(first.current)
@@ -255,9 +269,14 @@ final class PlacementController {
                 let placed = try await windows.placeZones(assignments, screens: screens, anchoredBy: first)
                 // 补位不重写首窗。保留最初拖动前的位置，供整组一次撤销。
                 let group = [first] + placed
+                if current != generation {
+                    guard wasCancelledByDisplayChange(current) else { return }
+                    history.record(group, as: .layout)
+                    return
+                }
                 history.record(group, as: .layout)
                 if current == generation { _ = await windows.foreground(group) }
-            } catch { report(error, on: first.display) }
+            } catch { if current == generation { report(error, on: first.display) } }
         }
     }
 
@@ -320,14 +339,21 @@ final class PlacementController {
             defer { applying = false }
             if afterDrag { try? await Task.sleep(for: .milliseconds(45)) }
             let screens = Display.current()
-            guard current == generation, entries.allSatisfy({ $0.zone.screens.allSatisfy(screens.contains) }) else { return }
+            guard current == generation,
+                  entries.allSatisfy({ $0.zone.screens.allSatisfy { screens.containsDisplay($0, sameGeometry: true) } }) else { return }
             do {
                 var placed = try await windows.placeZones(entries, afterDrag: afterDrag, screens: screens)
                 if let original { placed = placed.map { $0.extending(original) } }
+                if current != generation {
+                    // 屏幕在写入期间变化时，保留已完成的落位，供下一次撤销局部恢复。
+                    guard wasCancelledByDisplayChange(current) else { return }
+                    history.record(placed, as: .layout)
+                    return
+                }
                 history.record(placed, as: .layout, continuing: board, zone: first.zone.frame)
                 if current == generation, placed.count == 1 { suggestWindows() }
                 if current == generation, target == first.snapshot.window { _ = await windows.foreground(placed) }
-            } catch { report(error, on: first.zone.display) }
+            } catch { if current == generation { report(error, on: first.zone.display) } }
         }
     }
 
@@ -514,10 +540,15 @@ final class PlacementController {
             // 鼠标松开后先让原 App 结束系统拖移，再写入最终位置。
             if afterDrag { try? await Task.sleep(for: .milliseconds(45)) }
             let screens = Display.current()
-            guard generation == current, screens.contains(screen) else { return }
+            guard generation == current, screens.containsDisplay(screen, sameGeometry: true) else { return }
             do {
                 var result = try await windows.place(target, tile: tile, display: screen, gap: gap, pairedWith: pair, afterDrag: afterDrag)
                 result.trackSource(in: screens)
+                if current != generation {
+                    guard wasCancelledByDisplayChange(current) else { return }
+                    if !result.after.matches(target.frame) { history.record([result], as: .placement) }
+                    return
+                }
                 let desired = tile.frame(in: screen.workArea, gap: gap)
                 if !result.after.matches(target.frame) {
                     let preset = LayoutPreset.allCases.first { $0.tiles.contains(tile) }
@@ -534,12 +565,12 @@ final class PlacementController {
                     panel.onAdjust = { [weak self] in self?.adjust($0) }
                     panel.ask(request)
                 }
-            } catch { report(error, on: screen, drag: afterDrag) }
+            } catch { if current == generation { report(error, on: screen, drag: afterDrag) } }
         }
     }
 
     private func adjust(_ request: Adjustment, compare: Bool = false) {
-        guard !applying, Display.current().contains(request.display) else { cancel(); return }
+        guard !applying, Display.current().containsDisplay(request.display, sameGeometry: true) else { cancel(); return }
         cancel()
         let current = generation
         applying = true
@@ -553,6 +584,11 @@ final class PlacementController {
                     guard current == generation else { return }
                     placed = try await windows.apply(revision)
                 }
+                if current != generation {
+                    guard wasCancelledByDisplayChange(current) else { return }
+                    history.record(placed, as: compare ? .comparison : .placement)
+                    return
+                }
                 history.record(placed, as: compare ? .comparison : .placement)
                 if compare, generation == current {
                     let focused = await windows.foreground(placed)
@@ -565,7 +601,7 @@ final class PlacementController {
                     panel.onAdjust = { [weak self] in self?.adjust($0, compare: compare) }
                     panel.ask(revised)
                 } else { report(WindowProblem.overlap) }
-            } catch { report(error, on: request.display) }
+            } catch { if current == generation { report(error, on: request.display) } }
         }
     }
 
@@ -585,7 +621,7 @@ final class PlacementController {
                     let message = failure == .unavailable ? tr("已跳过关闭或不可用的窗口。", "Skipped a closed or unavailable window.") : failure.localizedDescription
                     if !messages.contains(message) { messages.append(message) }
                 }
-                feedback.show(messages.joined(separator: " "), on: screens.contains(latest.display) ? latest.display : nil)
+                feedback.show(messages.joined(separator: " "), on: screens.display(matching: latest.display))
             }
         }
     }

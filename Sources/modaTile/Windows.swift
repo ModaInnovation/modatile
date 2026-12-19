@@ -1,7 +1,7 @@
 import AppKit
 
 enum WindowProblem: LocalizedError {
-    case permission, unavailable, fullScreen, fixed, failed, expired, noGroup, changed, restore, overlap, offSpace
+    case permission, unavailable, fullScreen, fixed, failed, expired, noGroup, changed, restore, overlap, offSpace, displayMissing
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +16,7 @@ enum WindowProblem: LocalizedError {
         case .offSpace: tr("窗口已离开当前桌面或显示器，已跳过。", "Skipped a window that left this desktop or display.")
         case .overlap: tr("窗口尺寸超过剩余空间，请选另一种布局。", "The window needs more space. Choose a different layout.")
         case .restore: tr("窗口无法恢复到原位。", "The window could not be restored.")
+        case .displayMissing: tr("显示器暂时未连接，已保留这扇窗口待重试。", "The display is disconnected. This window remains available to retry.")
         }
     }
 }
@@ -174,7 +175,7 @@ actor WindowService {
     }
 
     func suggestion(_ last: Placement?, for target: Snapshot, on display: Display, gap: CGFloat) -> Tile? {
-        guard let last, last.display == display, last.before.window != target.window,
+        guard let last, last.display.hasSameIdentity(as: display), last.before.window != target.window,
               let tile = last.tile.pair, let current = last.before.window.element.frame,
               current.matches(last.after), tile.fits(beside: current, in: display.workArea, gap: gap),
               isVisible(last.before.window, frame: current) else { return nil }
@@ -249,7 +250,7 @@ actor WindowService {
         let target = tile.frame(in: display.workArea, gap: gap)
         do {
             let result = try move(snapshot, to: target, tile: tile, display: display)
-            if let previous, previous.display == display, previous.tile.pair == tile,
+            if let previous, previous.display.hasSameIdentity(as: display), previous.tile.pair == tile,
                previous.before.window != snapshot.window, let occupied = previous.before.window.element.frame,
                occupied.matches(previous.after), !tile.preservesGap(between: result.after, and: occupied, gap: gap),
                isVisible(previous.before.window, frame: occupied) {
@@ -394,8 +395,9 @@ actor WindowService {
         for index in placements.indices.reversed() {
             let placement = placements[index]
             do {
-                guard screens.contains(placement.display), placement.requiredDisplays.allSatisfy(screens.contains) else {
-                    throw WindowProblem.offSpace
+                guard screens.containsDisplay(placement.display),
+                      placement.requiredDisplays.allSatisfy({ screens.containsDisplay($0) }) else {
+                    throw WindowProblem.displayMissing
                 }
                 let target = Snapshot(window: placement.before.window, frame: placement.after)
                 try validate(target, id: placement.desktopID)

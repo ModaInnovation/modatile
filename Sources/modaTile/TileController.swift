@@ -15,6 +15,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     private var settings: SettingsWindow?
     private var menuApp: NSRunningApplication?
     private var menuLookup: Task<Void, Never>?
+    private var displayRefreshTask: Task<Void, Never>?
     @Published var page: SettingsPage = .general
     @Published private(set) var access = WindowAccess.current()
     @Published private(set) var accessTarget: NSRunningApplication?
@@ -85,12 +86,29 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             name: NSLocale.currentLocaleDidChangeNotification, object: nil)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.didWakeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(screensSleeping), name: NSWorkspace.screensDidSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         if login != .enabled || access == .basic { showSettings() }
     }
 
     @objc private func displayChanged() {
-        screens = Display.current()
+        placement.screenChanged()
+        displayRefreshTask?.cancel()
+        displayRefreshTask = Task { @MainActor [weak self] in
+            let delays: [Duration] = [.zero, .milliseconds(150), .milliseconds(500)]
+            for (index, delay) in delays.enumerated() {
+                if index > 0 { try? await Task.sleep(for: delay) }
+                guard !Task.isCancelled, let self else { return }
+                self.screens = Display.current()
+            }
+            self?.displayRefreshTask = nil
+        }
+    }
+
+    @objc private func screensSleeping() {
+        displayRefreshTask?.cancel()
+        displayRefreshTask = nil
         placement.screenChanged()
     }
 
@@ -98,6 +116,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     @objc private func spaceChanged() { placement.cancel() }
 
     func applicationWillTerminate(_ notification: Notification) {
+        displayRefreshTask?.cancel()
         placement.stop()
         shortcuts.stop()
     }

@@ -95,6 +95,8 @@ In **Settings → Custom → Display groups**, check the displays you want, labe
 
 Press ⌃⌥T, then L. Choose a group from the menu, or use **All displays** with the active template or **One per display**. Pick a zone and choose **Move current** to send one window there. To place a group, assign windows from the visible desktops and choose **Apply layout**. ⌃⌥Z restores eligible windows to their original screens. Groups store screen and layout choices. Choose the actual windows each time.
 
+When an external display is unplugged or wakes, the current layout panel closes and modaTile refreshes the connected displays. Group undo restores windows on displays that remain available and keeps windows from the missing display in the undo record. After reconnecting the display, press ⌃⌥Z again to continue when those windows are still at their placed positions.
+
 Each display normally gets its own zones. To deliberately span adjacent screens, mark both as **Span** and choose a canvas template. This requires a continuous horizontal or vertical strip of usable screen space and macOS “Displays have separate Spaces” turned off. Independent layouts work with either setting.
 
 ### Compare two windows

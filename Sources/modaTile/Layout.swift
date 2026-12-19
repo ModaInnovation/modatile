@@ -145,6 +145,17 @@ struct Display: Equatable {
 
     var workArea: CGRect { flipped(visible) }
 
+    // 显示器重连后系统编号可能变化。两侧都有系统 UUID 时优先比较 UUID，取不到 UUID 时再比较本次会话编号。
+    func hasSameIdentity(as other: Display) -> Bool {
+        if !key.isEmpty && !other.key.isEmpty { return key == other.key }
+        return id == other.id
+    }
+
+    func hasSameGeometry(as other: Display) -> Bool {
+        frame.matches(other.frame, tolerance: 1) && visible.matches(other.visible, tolerance: 1) &&
+            abs(primaryTop - other.primaryTop) <= 1
+    }
+
     static func containing(_ axFrame: CGRect, in displays: [Display]) -> Display? {
         func overlap(_ display: Display) -> CGFloat {
             let intersection = display.flipped(display.frame).intersection(axFrame)
@@ -180,6 +191,20 @@ struct Display: Equatable {
     func dragPanelFrame(size: CGSize) -> CGRect {
         CGRect(x: (visible.midX - size.width / 2).rounded(), y: visible.maxY - 12 - size.height,
                width: size.width, height: size.height)
+    }
+}
+
+extension Collection where Element == Display {
+    func containsDisplay(_ display: Display, sameGeometry: Bool = false) -> Bool {
+        contains {
+            $0.hasSameIdentity(as: display) && (!sameGeometry || $0.hasSameGeometry(as: display))
+        }
+    }
+
+    func display(matching display: Display, sameGeometry: Bool = false) -> Display? {
+        first {
+            $0.hasSameIdentity(as: display) && (!sameGeometry || $0.hasSameGeometry(as: display))
+        }
     }
 }
 
