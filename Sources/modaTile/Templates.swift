@@ -1,4 +1,5 @@
 import AppKit
+import ModaAppCore
 
 enum PartitionAxis: String, Codable, Sendable {
     case columns, rows

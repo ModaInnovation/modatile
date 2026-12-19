@@ -1,3 +1,5 @@
+import ModaAppCore
+import ModaDesign
 import SwiftUI
 
 struct TemplateEditor: View {
@@ -44,9 +46,9 @@ struct TemplateEditor: View {
             }
             if !geometry.fits {
                 Text(tr("分区超出了可用空间，请调整数值或间距。", "The zones exceed the available space. Adjust the size or spacing."))
-                    .font(.callout).foregroundStyle(Theme.warning)
+                    .font(.callout).foregroundStyle(ModaTheme.warning)
             }
-        }.padding(.horizontal, 6)
+        }
         .onChange(of: library.selection, initial: true) { selectFirst(in: ""); divider = "" }
         .alert(tr("删除当前模板？", "Delete this template?"), isPresented: $deleting) {
             Button(tr("删除", "Delete"), role: .destructive) { library.delete() }
@@ -82,7 +84,7 @@ struct TemplateEditor: View {
             let projection = ZoneProjection(area: area, gap: gap, canvas: CGRect(origin: .zero, size: proxy.size),
                                             padding: 16, gutter: 8)
             ZStack(alignment: .topLeading) {
-                Theme.well.allowsHitTesting(false)
+                ModaTheme.well.allowsHitTesting(false)
                 ForEach(Array(geometry.cells.enumerated()), id: \.element.id) { index, item in
                     let rect = projection.zone(item.frame)
                     let active = item.id == cell
@@ -95,18 +97,18 @@ struct TemplateEditor: View {
                                 Text(verbatim: "\(Int(item.frame.width)) × \(Int(item.frame.height))").font(.caption.monospacedDigit())
                             }
                         }
-                        .foregroundStyle(active ? Theme.tint : Theme.quiet)
+                        .foregroundStyle(active ? ModaTheme.tint : ModaTheme.quiet)
                         .frame(width: max(1, rect.width), height: max(1, rect.height))
-                        .background(Theme.tint.opacity(active ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 8))
+                        .background(ModaTheme.tint.opacity(active ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 8))
                         .background(.white, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? Theme.tint : Theme.line, lineWidth: active ? 1.5 : 1))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? ModaTheme.tint : ModaTheme.line, lineWidth: active ? 1.5 : 1))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).position(x: rect.midX, y: rect.midY)
                 }
                 ForEach(geometry.dividers) { handle in
                     let rect = handle.line.projected(from: projection.source, into: projection.bounds)
                     let vertical = handle.cut.axis == .columns
-                    Capsule().fill(divider == handle.id ? Theme.tint : Theme.ink.opacity(0.36))
+                    Capsule().fill(divider == handle.id ? ModaTheme.tint : ModaTheme.ink.opacity(0.36))
                         .frame(width: vertical ? 3 : min(26, rect.width), height: vertical ? min(26, rect.height) : 3)
                         .frame(width: vertical ? 13 : rect.width, height: vertical ? rect.height : 13)
                         .contentShape(Rectangle())
@@ -153,7 +155,7 @@ struct TemplateEditor: View {
                 .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 61)
                 .id(handle.id + cut.unit.rawValue)
             Stepper(tr("调整分隔线", "Adjust divider"), value: value, in: 1...maximum).labelsHidden()
-            if cut.unit == .percent { Text("\(100 - cut.value)%").monospacedDigit().foregroundStyle(Theme.quiet).frame(width: 40) }
+            if cut.unit == .percent { Text("\(100 - cut.value)%").monospacedDigit().foregroundStyle(ModaTheme.quiet).frame(width: 40) }
         }
     }
 }

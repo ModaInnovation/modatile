@@ -1,4 +1,6 @@
 import AppKit
+import Carbon.HIToolbox
+import ModaHotKey
 import Testing
 @testable import modaTile
 
@@ -157,13 +159,34 @@ struct WindowGroupTests {
         defer { defaults.removePersistentDomain(forName: domain) }
         var prior: [Action: KeyCombo] = [.layout: Action.recall.standard]
         defaults.set(try JSONEncoder().encode(prior), forKey: "shortcuts")
-        #expect(Shortcuts(defaults: defaults).bindings == prior)
+        #expect(Shortcuts.makeModaTile(defaults: defaults).bindings == prior)
         prior[.layout] = Action.layout.standard
         defaults.set(try JSONEncoder().encode(prior), forKey: "shortcuts")
-        let keys = Shortcuts(defaults: defaults)
+        let keys = Shortcuts.makeModaTile(defaults: defaults)
         #expect(keys.bindings[.undo] == nil)
         #expect(keys.bindings[.recall]?.display == "⌃⌥R")
         keys.assign(nil, to: .recall)
-        #expect(Shortcuts(defaults: defaults).bindings == prior)
+        #expect(Shortcuts.makeModaTile(defaults: defaults).bindings == prior)
+    }
+
+    @Test @MainActor func rawLegacyUserDefaultsShortcutsPayloadDecodedLosslessly() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        // 模拟旧版 modaTile 写入的原始 UserDefaults["shortcuts"] JSON（含中文 Space 名称与无 recall 键）。
+        let rawJSON = """
+        ["layout",{"code":\(kVK_Space),"modifiers":\(optionKey),"name":"空格"},"undo",{"code":\(kVK_ANSI_U),"modifiers":\(controlKey | optionKey),"name":"U"}]
+        """
+        defaults.set(Data(rawJSON.utf8), forKey: "shortcuts")
+        let keys = Shortcuts.makeModaTile(defaults: defaults)
+        #expect(keys.bindings[.layout]?.code == UInt32(kVK_Space))
+        #expect(keys.bindings[.layout]?.modifiers == UInt32(optionKey))
+        #expect(keys.bindings[.undo]?.code == UInt32(kVK_ANSI_U))
+        #expect(keys.bindings[.undo]?.display == "⌃⌥U")
+        #expect(keys.bindings[.recall] == Action.recall.standard)
+        keys.reset()
+        #expect(keys.bindings[.layout] == Action.layout.standard)
+        #expect(keys.bindings[.undo] == Action.undo.standard)
+        #expect(keys.bindings[.recall] == Action.recall.standard)
     }
 }

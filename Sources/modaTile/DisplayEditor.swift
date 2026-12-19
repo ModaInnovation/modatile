@@ -1,3 +1,5 @@
+import ModaAppCore
+import ModaDesign
 import SwiftUI
 
 struct LayoutPreferences: View {
@@ -5,14 +7,22 @@ struct LayoutPreferences: View {
     @ViewState private var displays = false
 
     var body: some View {
-        Picker(tr("自定义", "Custom"), selection: $displays) {
-            Text(tr("布局模板", "Templates")).tag(false)
-            Text(tr("显示器组合", "Display groups")).tag(true)
-        }.labelsHidden().pickerStyle(.segmented).frame(width: 306)
-        if displays {
-            DisplayEditor(library: app.templates, screens: app.screens, gap: CGFloat(app.gap))
-        } else {
-            TemplateEditor(library: app.templates, area: app.editorArea, gap: CGFloat(app.gap))
+        VStack(alignment: .leading, spacing: 14) {
+            Picker(tr("自定义", "Custom"), selection: $displays) {
+                Text(tr("布局模板", "Templates")).tag(false)
+                Text(tr("显示器组合", "Display groups")).tag(true)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: 280)
+
+            ModaSettingsCard(paddingHorizontal: 14, paddingVertical: 14) {
+                if displays {
+                    DisplayEditor(library: app.templates, screens: app.screens, gap: CGFloat(app.gap))
+                } else {
+                    TemplateEditor(library: app.templates, area: app.editorArea, gap: CGFloat(app.gap))
+                }
+            }
         }
     }
 }
@@ -64,7 +74,7 @@ struct DisplayEditor: View {
                     number(slot)
                     TextField(screen?.name ?? tr("未连接", "Disconnected"), text: $slot.label)
                         .textFieldStyle(.roundedBorder).accessibilityLabel(tr("显示器名称", "Display name"))
-                    if screen == nil { Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.warning) }
+                    if screen == nil { Image(systemName: "exclamationmark.triangle").foregroundStyle(ModaTheme.warning) }
                     if draft.slots.count > 1 {
                         Toggle(tr("跨屏画布", "Span"), isOn: $slot.spans).toggleStyle(.checkbox)
                             .disabled(!slot.included || (NSScreen.screensHaveSeparateSpaces && !slot.spans))
@@ -83,10 +93,10 @@ struct DisplayEditor: View {
             Divider()
             HStack {
                 if let problem = board.problem {
-                    Text(problem).foregroundStyle(Theme.warning).font(.callout)
+                    Text(problem).foregroundStyle(ModaTheme.warning).font(.callout)
                 } else if NSScreen.screensHaveSeparateSpaces && screens.count > 1 {
                     Text(tr("独立空间已开启，跨屏画布不可用。", "Spanning is unavailable with separate Spaces."))
-                        .font(.callout).foregroundStyle(Theme.quiet)
+                        .font(.callout).foregroundStyle(ModaTheme.quiet)
                 }
                 Spacer()
                 Button(tr("保存组合", "Save group")) {
@@ -95,7 +105,7 @@ struct DisplayEditor: View {
                 }.buttonStyle(ActionStyle(prominent: true))
                     .disabled(board.problem != nil || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || library.groups.first == draft)
             }
-        }.padding(.horizontal, 6)
+        }
         .onChange(of: screens) { _, new in
             if !saved && draft.slots.allSatisfy({ $0.label.isEmpty && $0.included && !$0.spans && $0.templateID == nil }) {
                 draft = DisplayGroup(name: draft.name, screens: new)
@@ -127,7 +137,7 @@ struct DisplayEditor: View {
     private func number(_ slot: ScreenSlot) -> some View {
         Text(position(slot)).font(.system(size: 11, weight: .semibold, design: .rounded))
             .foregroundStyle(.white).frame(width: 18, height: 18)
-            .background(slot.included ? Theme.tint : Theme.quiet, in: RoundedRectangle(cornerRadius: 5))
+            .background(slot.included ? ModaTheme.tint : ModaTheme.quiet, in: RoundedRectangle(cornerRadius: 5))
     }
 
     private func diagram(_ board: Board, matches: [UUID: Display]) -> some View {
@@ -139,7 +149,7 @@ struct DisplayEditor: View {
                 }
                 ForEach(board.zones.indices, id: \.self) { index in
                     let frame = diagram.zone(board.zones[index])
-                    RoundedRectangle(cornerRadius: 3.5).fill(Theme.tint.opacity(0.21))
+                    RoundedRectangle(cornerRadius: 3.5).fill(ModaTheme.tint.opacity(0.21))
                         .frame(width: frame.width, height: frame.height)
                         .position(x: frame.midX, y: frame.midY)
                 }
@@ -153,6 +163,19 @@ struct DisplayEditor: View {
                 }
             }
         }.padding(10)
-            .background(Theme.well, in: RoundedRectangle(cornerRadius: 12))
+            .background(ModaTheme.well, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct ScreenOutline: View {
+    let frame: CGRect
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 8)
+            .fill(.white)
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ModaTheme.ink.opacity(0.16), lineWidth: 1))
+            .shadow(color: ModaTheme.ink.opacity(0.09), radius: 2, y: 1)
+            .frame(width: frame.width, height: frame.height)
+            .position(x: frame.midX, y: frame.midY)
     }
 }

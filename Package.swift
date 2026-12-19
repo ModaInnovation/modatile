@@ -1,26 +1,36 @@
 // swift-tools-version: 6.0
-import Foundation
 import PackageDescription
-
-// 命令行测试可复用已校验的本地归档，Xcode 默认使用官方二进制包。
-let sparkle: Target
-if let archive = ProcessInfo.processInfo.environment["MODATILE_SPARKLE_ARCHIVE"] {
-    sparkle = .binaryTarget(name: "Sparkle", path: archive)
-} else {
-    sparkle = .binaryTarget(
-        name: "Sparkle",
-        url: "https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-for-Swift-Package-Manager.zip",
-        checksum: "f5328479d1cc4474e22ee872b4bba05f1db736490aedf9edfa50cf07f98a6c15"
-    )
-}
 
 let package = Package(
     name: "modaTile",
+    defaultLocalization: "en",
     platforms: [.macOS(.v15)],
+    dependencies: [
+        .package(url: "https://github.com/ModaInnovation/ModaKit.git", exact: "0.2.0"),
+    ],
     targets: [
-        sparkle,
-        .executableTarget(name: "modaTile", dependencies: ["Sparkle"]),
-        .testTarget(name: "modaTileTests", dependencies: ["modaTile"]),
+        .executableTarget(
+            name: "modaTile",
+            dependencies: [
+                .product(name: "ModaDesign", package: "ModaKit"),
+                .product(name: "ModaAppCore", package: "ModaKit"),
+                .product(name: "ModaUpdate", package: "ModaKit"),
+                .product(name: "ModaHotKey", package: "ModaKit"),
+                .product(name: "ModaPermissions", package: "ModaKit"),
+            ],
+            path: "Sources/modaTile"
+        ),
+        .testTarget(
+            name: "modaTileTests",
+            dependencies: [
+                "modaTile",
+                .product(name: "ModaDesign", package: "ModaKit"),
+                .product(name: "ModaAppCore", package: "ModaKit"),
+                .product(name: "ModaUpdate", package: "ModaKit"),
+                .product(name: "ModaHotKey", package: "ModaKit"),
+                .product(name: "ModaPermissions", package: "ModaKit"),
+            ]
+        ),
     ],
     swiftLanguageModes: [.v5]
 )

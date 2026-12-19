@@ -1,25 +1,30 @@
 import AppKit
-import ServiceManagement
+import ModaAppCore
+import ModaDesign
+import ModaHotKey
+import ModaPermissions
+import ModaUpdate
 import SwiftUI
 
 @MainActor
 final class TileController: NSObject, ObservableObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
-    let shortcuts = Shortcuts()
+    let shortcuts = Shortcuts.makeModaTile()
     let templates = Templates()
+    let loginItem = LoginItemController()
     @Published private(set) var screens = Display.current()
     var editorArea: CGRect {
         settings?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
     }
     private lazy var placement = PlacementController(templates: templates)
     private var status: NSStatusItem?
-    private var settings: SettingsWindow?
+    private var settings: ModaSettingsWindow?
     private var menuApp: NSRunningApplication?
     private var menuLookup: Task<Void, Never>?
     private var displayRefreshTask: Task<Void, Never>?
-    @Published var page: SettingsPage = .general
-    @Published private(set) var access = WindowAccess.current()
+    @Published var page: SettingsPage = .layouts
+    @Published private(set) var access = AccessibilityAccess.current()
+    @Published private(set) var screenCaptureAccess = ScreenCaptureAccess.preflight()
     @Published private(set) var accessTarget: NSRunningApplication?
-    @Published private(set) var login = SMAppService.mainApp.status
     @Published var message = ""
     @Published var fillMode = FillMode(rawValue: UserDefaults.standard.string(forKey: "fillMode") ?? "") ?? .icons {
         didSet {
@@ -41,11 +46,14 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let launch = AppLaunch.current()
+        guard launch.claimInstance() else { exit(0) }
+
         placement.fillMode = fillMode
         placement.trigger = trigger
         placement.gap = CGFloat(gap)
         placement.needsAccess = { [weak self] app in
-            self?.page = .general
+            self?.page = .layouts
             self?.showSettings()
             self?.accessTarget = app
         }
@@ -82,14 +90,16 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         status = item
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(refreshLanguage),
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshSystemLocale),
             name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(applyLanguageChange),
+            name: ModaLocale.changedNotification, object: nil)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.didWakeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.screensDidWakeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(screensSleeping), name: NSWorkspace.screensDidSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        if login != .enabled || access == .basic { showSettings() }
+        if !loginItem.isEnabled || access == .basic { showSettings() }
     }
 
     @objc private func displayChanged() {
@@ -119,6 +129,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         displayRefreshTask?.cancel()
         placement.stop()
         shortcuts.stop()
+        NotificationCenter.default.removeObserver(self)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -127,20 +138,14 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { refresh() }
-    func windowWillClose(_ notification: Notification) {
-        shortcuts.cancel()
-        // 等关窗完成，避免快速重开时把刚显示的应用菜单隐藏。
-        DispatchQueue.main.async { [weak self] in
-            guard let self, settings?.isVisible != true else { return }
-            NSApp.setActivationPolicy(.accessory)
-        }
-    }
-    func windowDidResignKey(_ notification: Notification) { shortcuts.cancel() }
-    func windowDidBecomeKey(_ notification: Notification) { refreshAccess() }
+    func windowDidResignKey(_ notification: Notification) { shortcuts.cancelRecording() }
 
-    @objc private func refreshLanguage() {
-        guard AppLocale.shared.refresh() else { return }
-        settings?.title = SettingsWindow.localizedTitle
+    @objc private func refreshSystemLocale() {
+        _ = ModaLocale.shared.refresh()
+    }
+
+    @objc private func applyLanguageChange() {
+        settings?.title = SettingsView.windowTitle
         if NSApp.activationPolicy() == .regular { buildMainMenu() }
         placement.refreshLanguage()
         shortcuts.message = ""
@@ -148,35 +153,35 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
 
     func refresh() {
-        refreshLanguage()
+        _ = ModaLocale.shared.refresh()
         refreshAccess()
-        login = SMAppService.mainApp.status
+        loginItem.refresh()
         message = ""
     }
 
     private func refreshAccess() {
-        access = WindowAccess.current()
+        access = AccessibilityAccess.current()
+        screenCaptureAccess = ScreenCaptureAccess.preflight()
         if accessTarget?.isTerminated == true || access.permits(accessTarget?.bundleIdentifier) { accessTarget = nil }
     }
 
     func requestAccess() {
         message = ""
-        if !WindowAccess.openSettings(for: accessTarget?.bundleIdentifier) {
-            message = tr("请手动打开「系统设置 → 隐私与安全性 → \(AccessPane.current.name)」。",
-                         "Open System Settings → Privacy & Security → \(AccessPane.current.name).")
+        let scope: AccessibilityAccess.TargetScope = if let bundleID = accessTarget?.bundleIdentifier, !bundleID.isEmpty {
+            .bundleIdentifier(bundleID)
+        } else {
+            .allApplications
+        }
+        if !AccessibilityAccess.openSettings(promptScope: scope) {
+            message = tr("请手动打开「\(AccessPane.current.fullPath())」。",
+                         "Open \(AccessPane.current.fullPath()).")
         }
         refreshAccess()
     }
 
-    func setLogin(_ enabled: Bool) {
-        message = ""
-        do {
-            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-        } catch {
-            message = tr("请将 modaTile 放入「应用程序」后重试。", "Move modaTile to Applications and try again.")
-        }
-        login = SMAppService.mainApp.status
-        if login == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+    func requestScreenCaptureAccess() {
+        _ = ScreenCaptureAccess.requestOrOpenSettings()
+        refreshAccess()
     }
 
     @objc func showSettings() {
@@ -186,16 +191,31 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         }
         refresh()
         if settings == nil {
-            settings = SettingsWindow(controller: self)
-            settings?.delegate = self
-        }
-        if NSApp.activationPolicy() != .regular {
-            NSApp.setActivationPolicy(.regular)
-            buildMainMenu()
+            let window = ModaSettingsWindow(
+                title: SettingsView.windowTitle,
+                size: CGSize(width: 800, height: 640),
+                tabCount: SettingsPage.allCases.count,
+                onSelectTabIndex: { [weak self] index in
+                    guard let self, SettingsPage.allCases.indices.contains(index) else { return }
+                    self.page = SettingsPage.allCases[index]
+                },
+                onDidBecomeKey: { [weak self] in
+                    self?.refreshAccess()
+                    self?.loginItem.refresh()
+                },
+                onWillClose: { [weak self] in
+                    self?.shortcuts.cancelRecording()
+                }
+            ) {
+                SettingsView(app: self).appLocale()
+            }
+            window.delegate = self
+            settings = window
         }
         if settings?.isMiniaturized == true { settings?.deminiaturize(nil) }
-        NSApp.activate(ignoringOtherApps: true)
-        settings?.makeKeyAndOrderFront(nil)
+        let needsMenu = NSApp.activationPolicy() != .regular || NSApp.mainMenu == nil
+        settings?.present()
+        if needsMenu { buildMainMenu() }
     }
 
     private func buildMainMenu() {

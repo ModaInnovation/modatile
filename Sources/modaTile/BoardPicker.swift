@@ -1,3 +1,5 @@
+import ModaAppCore
+import ModaDesign
 import SwiftUI
 
 @MainActor final class BoardPicker: ObservableObject {
@@ -128,7 +130,7 @@ struct BoardView: View {
                     .disabled(picker.assigned[picker.slot] == nil)
             }
             if let problem = picker.board.problem {
-                Text(problem).foregroundStyle(Theme.warning).frame(maxHeight: .infinity)
+                Text(problem).foregroundStyle(ModaTheme.warning).frame(maxHeight: .infinity)
             } else {
                 map.frame(height: 154)
                 Divider()
@@ -143,7 +145,7 @@ struct BoardView: View {
                 }
                 Divider()
                 if let notice = picker.notice {
-                    Text(notice).font(.callout).foregroundStyle(Theme.warning).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(notice).font(.callout).foregroundStyle(ModaTheme.warning).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 HStack {
                     let count = picker.assigned.count
@@ -153,7 +155,7 @@ struct BoardView: View {
                             Text(verbatim: zone.screens.count > 1 ? tr("跨屏画布", "Spanning canvas") : label).lineLimit(1)
                         }
                         Text(tr("已选 \(count)／\(picker.board.zones.count)", "\(count) of \(picker.board.zones.count) assigned"))
-                            .font(.callout).foregroundStyle(Theme.quiet).monospacedDigit()
+                            .font(.callout).foregroundStyle(ModaTheme.quiet).monospacedDigit()
                     }
                     Spacer()
                     Button(tr("仅移当前窗", "Move current")) { picker.sendCurrent() }
@@ -162,8 +164,8 @@ struct BoardView: View {
                         .buttonStyle(ActionStyle(prominent: true)).disabled(count == 0)
                 }
             }
-        }.padding(14).foregroundStyle(Theme.ink).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line)).preferredColorScheme(.light)
+        }.padding(14).foregroundStyle(ModaTheme.ink).background(ModaTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(ModaTheme.line)).preferredColorScheme(.light)
     }
 
     private var map: some View {
@@ -176,7 +178,7 @@ struct BoardView: View {
                 let rect = diagram.zone(picker.board.zones[index])
                 let active = index == picker.slot
                 let chosen = picker.assigned[index]
-                let color = active ? Theme.tint : chosen == nil ? Theme.quiet : linked
+                let color = active ? ModaTheme.tint : chosen == nil ? ModaTheme.quiet : linked
                 Button { picker.select(index) } label: {
                     VStack(spacing: 2) {
                         Text(String(index + 1)).font(.system(size: 13, weight: .semibold))
@@ -186,7 +188,7 @@ struct BoardView: View {
                     }.foregroundStyle(color).padding(3)
                         .frame(width: rect.width, height: rect.height).clipped()
                         .background(color.opacity(active ? 0.15 : 0.09), in: RoundedRectangle(cornerRadius: 4))
-                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(active ? Theme.tint : .clear, lineWidth: 1.5))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(active ? ModaTheme.tint : .clear, lineWidth: 1.5))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).position(x: rect.midX, y: rect.midY)
                     .help(picker.board.labels[picker.board.zones[index].display.id] ?? picker.board.zones[index].display.name)
@@ -210,9 +212,9 @@ struct BoardView: View {
                 Text(verbatim: name(index)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 2)
                 if let zone { Text(String(zone + 1)).bold().foregroundStyle(linked) }
-                else if candidate.requiresClick { Image(systemName: "cursorarrow.click").foregroundStyle(Theme.quiet) }
+                else if candidate.requiresClick { Image(systemName: "cursorarrow.click").foregroundStyle(ModaTheme.quiet) }
             }.padding(.horizontal, 9).frame(height: 35)
-                .background(index == picker.cursor ? Theme.tint.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .background(index == picker.cursor ? ModaTheme.tint.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 7))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(name(index)).onHover { picker.outline?($0 ? candidate.snapshot.frame : nil) }
     }

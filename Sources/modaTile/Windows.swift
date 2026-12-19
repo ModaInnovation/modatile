@@ -1,4 +1,6 @@
 import AppKit
+import ModaAppCore
+import ModaPermissions
 
 enum WindowProblem: LocalizedError {
     case permission, unavailable, fullScreen, fixed, failed, expired, noGroup, changed, restore, overlap, offSpace, displayMissing
@@ -110,7 +112,7 @@ actor WindowService {
     }
 
     func focused(pid: pid_t, bundleID: String?) throws -> Snapshot {
-        guard WindowAccess.current().permits(bundleID) else { throw WindowProblem.permission }
+        guard AccessibilityAccess.current().permits(bundleID) else { throw WindowProblem.permission }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.18)
         guard let window = app.child(kAXFocusedWindowAttribute) else {
@@ -125,13 +127,13 @@ actor WindowService {
 
     func underPointer(_ point: CGPoint, titleBarOnly: Bool = true) -> Snapshot? {
         let root: AXUIElement
-        switch WindowAccess.current() {
+        switch AccessibilityAccess.current() {
         case .basic: return nil
         case .full: root = system
         case .limited:
             guard let front = DesktopWindow.current().first(where: { $0.frame.contains(point) }),
                   let app = NSRunningApplication(processIdentifier: front.pid),
-                  WindowAccess.limited.permits(app.bundleIdentifier) else { return nil }
+                  AccessibilityAccess.limited.permits(app.bundleIdentifier) else { return nil }
             root = AXUIElementCreateApplication(front.pid)
             AXUIElementSetMessagingTimeout(root, 0.18)
         }
@@ -160,7 +162,7 @@ actor WindowService {
     private func windowMatchingDesktopFrame(at point: CGPoint) -> AXUIElement? {
         guard let desktop = DesktopWindow.current().first(where: { $0.frame.contains(point) }),
               let app = NSRunningApplication(processIdentifier: desktop.pid),
-              WindowAccess.current().permits(app.bundleIdentifier) else { return nil }
+              AccessibilityAccess.current().permits(app.bundleIdentifier) else { return nil }
         let application = AXUIElementCreateApplication(desktop.pid)
         AXUIElementSetMessagingTimeout(application, 0.18)
         guard let windows = application.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return nil }
@@ -186,13 +188,13 @@ actor WindowService {
 
     func pointerHitUnavailable(at point: CGPoint) -> Bool {
         let root: AXUIElement
-        switch WindowAccess.current() {
+        switch AccessibilityAccess.current() {
         case .basic: return false
         case .full: root = system
         case .limited:
             guard let front = DesktopWindow.current().first(where: { $0.frame.contains(point) }),
                   let app = NSRunningApplication(processIdentifier: front.pid),
-                  WindowAccess.limited.permits(app.bundleIdentifier) else { return false }
+                  AccessibilityAccess.limited.permits(app.bundleIdentifier) else { return false }
             root = AXUIElementCreateApplication(front.pid)
             AXUIElementSetMessagingTimeout(root, 0.18)
         }
@@ -328,7 +330,7 @@ actor WindowService {
     func validate(_ snapshot: Snapshot, id: CGWindowID? = nil) throws {
         let app = NSRunningApplication(processIdentifier: snapshot.window.pid)
         guard let app else { throw WindowProblem.unavailable }
-        guard WindowAccess.current().permits(app.bundleIdentifier) else { throw WindowProblem.permission }
+        guard AccessibilityAccess.current().permits(app.bundleIdentifier) else { throw WindowProblem.permission }
         try check(snapshot.window.element)
         guard let current = snapshot.window.element.frame, current.matches(snapshot.frame, tolerance: 0) else { throw WindowProblem.changed }
         guard isVisible(snapshot.window, frame: current, id: snapshot.desktopID ?? id) else { throw WindowProblem.offSpace }

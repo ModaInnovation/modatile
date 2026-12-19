@@ -1,4 +1,6 @@
 import AppKit
+import ModaAppCore
+import ModaPermissions
 
 extension Placement {
     var current: Snapshot { Snapshot(window: before.window, frame: after, desktopID: desktopID) }
@@ -120,7 +122,7 @@ extension WindowService {
     private func issue(for member: Placement, desktop: [DesktopWindow]) -> RecallFailure? {
         let window = member.before.window
         guard let app = NSRunningApplication(processIdentifier: window.pid), !app.isTerminated else { return .unavailable }
-        guard WindowAccess.current().permits(app.bundleIdentifier) else { return .permission }
+        guard AccessibilityAccess.current().permits(app.bundleIdentifier) else { return .permission }
         if app.isHidden || window.element.attribute(kAXMinimizedAttribute) as? Bool == true { return .minimized }
         guard (try? check(window.element)) != nil, let frame = window.element.frame else { return .unavailable }
         guard let id = member.desktopID else { return .identity }

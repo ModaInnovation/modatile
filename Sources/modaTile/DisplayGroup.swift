@@ -1,4 +1,5 @@
 import AppKit
+import ModaAppCore
 
 extension Templates {
     func defaultStrip(on screen: Display, screens: [Display], gap: CGFloat, separateSpaces: Bool) -> StripSelection {

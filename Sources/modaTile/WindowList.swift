@@ -1,4 +1,6 @@
 import AppKit
+import ModaAppCore
+import ModaPermissions
 
 struct DesktopWindow {
     let pid: pid_t
@@ -62,7 +64,7 @@ extension WindowService {
     }
 
     private nonisolated func scan(pid: pid_t, excluding main: WindowRef, visible: [DesktopWindow],
-                                  access: WindowAccess) throws -> [(Int, Snapshot)] {
+                                  access: AccessibilityAccess) throws -> [(Int, Snapshot)] {
         try Task.checkCancellation()
         guard let running = NSRunningApplication(processIdentifier: pid), !running.isHidden,
               access.permits(running.bundleIdentifier) else { return [] }
@@ -87,7 +89,7 @@ extension WindowService {
             guard let owner = Display.containing(item.frame, in: screens) else { return false }
             return display == nil || owner == display
         }
-        let access = WindowAccess.current()
+        let access = AccessibilityAccess.current()
         var seen = Set<pid_t>()
         let pids = visible.map(\.pid).filter { seen.insert($0).inserted }
         // 首次连接各应用的辅助功能服务耗时较长。限制并发，只在发起对照后读取。

@@ -1,4 +1,5 @@
 import Foundation
+import ModaAppCore
 
 struct Split: Equatable, Sendable {
     let tile: Tile

@@ -1,4 +1,5 @@
 import AppKit
+import ModaAppCore
 
 // 候选面板只修改草稿。首窗和已有窗口占用的区域始终保留。
 @MainActor final class FillPicker: ObservableObject {
