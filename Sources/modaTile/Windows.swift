@@ -79,18 +79,18 @@ extension AXUIElement {
         return CGRect(origin: point, size: size)
     }
 
-    func position(_ point: CGPoint) {
+    @discardableResult
+    func position(_ point: CGPoint) -> Bool {
         var value = point
-        if let data = AXValueCreate(.cgPoint, &value) {
-            AXUIElementSetAttributeValue(self, kAXPositionAttribute as CFString, data)
-        }
+        guard let data = AXValueCreate(.cgPoint, &value) else { return false }
+        return AXUIElementSetAttributeValue(self, kAXPositionAttribute as CFString, data) == .success
     }
 
-    func resize(_ size: CGSize) {
+    @discardableResult
+    func resize(_ size: CGSize) -> Bool {
         var value = size
-        if let data = AXValueCreate(.cgSize, &value) {
-            AXUIElementSetAttributeValue(self, kAXSizeAttribute as CFString, data)
-        }
+        guard let data = AXValueCreate(.cgSize, &value) else { return false }
+        return AXUIElementSetAttributeValue(self, kAXSizeAttribute as CFString, data) == .success
     }
 }
 
@@ -136,9 +136,10 @@ actor WindowService {
             AXUIElementSetMessagingTimeout(root, 0.18)
         }
         var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit) == .success,
-              let hit else { return nil }
-        let window = hit.child(kAXWindowAttribute) ?? hit
+        let status = AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit)
+        let window = status == .success ? hit?.child(kAXWindowAttribute) ?? hit : nil
+            ?? windowMatchingDesktopFrame(at: point)
+        guard let window else { return nil }
         var pid: pid_t = 0
         guard AXUIElementGetPid(window, &pid) == .success, pid != getpid(),
               let frame = window.frame, !titleBarOnly || DragOrigin(frame: frame, point: point).onTitleBar,
@@ -149,6 +150,19 @@ actor WindowService {
         if snapshot.desktopID == nil, let top = visible.first(where: { $0.frame.contains(point) }),
            top.matches(snapshot.window, frame: frame) { snapshot.desktopID = top.id }
         return snapshot
+    }
+
+    private func windowMatchingDesktopFrame(at point: CGPoint) -> AXUIElement? {
+        guard let desktop = DesktopWindow.current().first(where: { $0.frame.contains(point) }),
+              let app = NSRunningApplication(processIdentifier: desktop.pid),
+              WindowAccess.current().permits(app.bundleIdentifier) else { return nil }
+        let application = AXUIElementCreateApplication(desktop.pid)
+        AXUIElementSetMessagingTimeout(application, 0.18)
+        guard let windows = application.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        return windows.first {
+            $0.attribute(kAXRoleAttribute) as? String == kAXWindowRole
+                && $0.frame?.matches(desktop.frame, tolerance: 4) == true
+        }
     }
 
     func isMoving(_ window: WindowRef, from start: DragOrigin, pointer: CGPoint) throws -> Bool {
@@ -198,14 +212,21 @@ actor WindowService {
     }
 
     private func write(_ element: AXUIElement, frame: CGRect) -> CGRect? {
-        // 跨屏时先缩小以便移入小屏，再按目标屏幕约束重设尺寸。
-        element.resize(frame.size)
-        element.position(frame.origin)
-        element.resize(frame.size)
-        if let actual = element.frame, !actual.matches(frame) {
-            element.position(frame.origin)
+        // 跨屏时先缩小以便移入小屏，再按目标屏幕约束重设尺寸。部分 App 会异步提交位置，
+        // 必须等待位置落地后再次写入尺寸，否则最后一次尺寸会被旧的窗口边界覆盖。
+        var actual: CGRect?
+        for attempt in 0..<8 {
+            guard element.resize(frame.size) else { return actual ?? element.frame }
+            Thread.sleep(forTimeInterval: 0.012)
+            guard element.position(frame.origin) else { return actual ?? element.frame }
+            Thread.sleep(forTimeInterval: 0.012)
+            guard element.resize(frame.size) else { return actual ?? element.frame }
+            Thread.sleep(forTimeInterval: 0.012)
+            actual = element.frame
+            if actual?.matches(frame, tolerance: 1) == true { return actual }
+            if attempt < 7 { Thread.sleep(forTimeInterval: 0.012) }
         }
-        return element.frame
+        return actual
     }
 
     func restore(_ original: Snapshot, ifUnchanged expected: CGRect? = nil) throws {
