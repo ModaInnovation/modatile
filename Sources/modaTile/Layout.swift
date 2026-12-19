@@ -1,4 +1,5 @@
 import AppKit
+import ModaAppCore
 
 enum LayoutPreset: String, CaseIterable, Codable, Sendable {
     case halves, wideLeft, wideRight, stack, quarters, fill

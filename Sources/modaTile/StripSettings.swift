@@ -1,3 +1,5 @@
+import ModaAppCore
+import ModaDesign
 import SwiftUI
 
 struct StripSettings: View {
@@ -46,7 +48,7 @@ struct StripSettings: View {
                 Spacer()
                 Button(tr("完成", "Done")) { presented = false }.buttonStyle(ActionStyle(prominent: true))
             }
-        }.padding(16).frame(width: 400).background(Theme.canvas).foregroundStyle(Theme.ink).tint(Theme.tint)
+        }.padding(16).frame(width: 400).background(ModaTheme.canvas).foregroundStyle(ModaTheme.ink).tint(ModaTheme.tint)
             .preferredColorScheme(.light)
     }
 
@@ -58,7 +60,7 @@ struct StripSettings: View {
                 ZStack(alignment: .topLeading) {
                     ForEach(preset.tiles, id: \.self) { tile in
                         let rect = tile.frame(in: box, gap: 2)
-                        RoundedRectangle(cornerRadius: 3).fill(enabled.wrappedValue ? Theme.tint : Theme.quiet.opacity(0.4))
+                        RoundedRectangle(cornerRadius: 3).fill(enabled.wrappedValue ? ModaTheme.tint : ModaTheme.quiet.opacity(0.4))
                             .frame(width: rect.width, height: rect.height)
                             .offset(x: rect.minX, y: rect.minY)
                     }
@@ -66,11 +68,11 @@ struct StripSettings: View {
                 Text(preset.title).font(.system(size: 12, weight: .medium))
             }
             .frame(maxWidth: .infinity, minHeight: 74)
-            .background(enabled.wrappedValue ? Theme.tint.opacity(0.06) : .white, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(enabled.wrappedValue ? Theme.tint.opacity(0.55) : Theme.line))
+            .background(enabled.wrappedValue ? ModaTheme.tint.opacity(0.06) : .white, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(enabled.wrappedValue ? ModaTheme.tint.opacity(0.55) : ModaTheme.line))
             .overlay(alignment: .topTrailing) {
                 if enabled.wrappedValue {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.tint).padding(6)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(ModaTheme.tint).padding(6)
                 }
             }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(preset.title)
@@ -86,13 +88,13 @@ struct StripSettings: View {
     private var savedLayouts: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                Text(tr("布局模板", "Templates")).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.quiet)
+                Text(tr("布局模板", "Templates")).font(.subheadline.weight(.semibold)).foregroundStyle(ModaTheme.quiet)
                 ForEach(library.saved) { item in
                     option(item.title, isOn: binding(\.templates, item.id))
                 }
                 if !library.groups.isEmpty {
                     Text(tr("显示器组合", "Display groups")).font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Theme.quiet).padding(.top, 6)
+                        .foregroundStyle(ModaTheme.quiet).padding(.top, 6)
                     ForEach(library.groups) { item in
                         option(item.name, isOn: binding(\.groups, item.id))
                     }

@@ -1,4 +1,5 @@
 import AppKit
+import ModaAppCore
 
 enum Trigger: String, CaseIterable {
     case automatic, shift, control, command, off

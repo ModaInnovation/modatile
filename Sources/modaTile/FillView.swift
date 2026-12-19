@@ -1,5 +1,8 @@
-import SwiftUI
+import ModaAppCore
+import ModaDesign
+import ModaPermissions
 import ScreenCaptureKit
+import SwiftUI
 
 enum FillMode: String, CaseIterable {
     case icons, previews, off
@@ -26,7 +29,7 @@ struct FillView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(picker.complete ? tr("确认布局", "Review layout") : tr("填入空位", "Fill open zones"))
                         .font(.system(size: 16, weight: .semibold))
-                    Text(verbatim: destination).font(.callout).foregroundStyle(Theme.quiet).lineLimit(1)
+                    Text(verbatim: destination).font(.callout).foregroundStyle(ModaTheme.quiet).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 IconAction(title: tr("关闭（Esc）", "Dismiss (Esc)"), symbol: "xmark") { picker.cancel?() }
@@ -34,9 +37,9 @@ struct FillView: View {
             Divider()
             list
             if let notice = picker.notice {
-                Text(notice).font(.callout).foregroundStyle(Theme.warning).lineLimit(2)
+                Text(notice).font(.callout).foregroundStyle(ModaTheme.warning).lineLimit(2)
             } else {
-                Text(hint).font(.caption).foregroundStyle(Theme.quiet).lineLimit(1)
+                Text(hint).font(.caption).foregroundStyle(ModaTheme.quiet).lineLimit(1)
             }
             Divider()
             HStack(spacing: 6) {
@@ -49,12 +52,12 @@ struct FillView: View {
                     .buttonStyle(ActionStyle(prominent: true)).disabled(picker.selected.isEmpty)
             }
         }
-        .padding(14).foregroundStyle(Theme.ink)
-        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line))
+        .padding(14).foregroundStyle(ModaTheme.ink)
+        .background(ModaTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(ModaTheme.line))
         .preferredColorScheme(.light)
         .task {
-            guard showPreviews, CGPreflightScreenCaptureAccess(),
+            guard showPreviews, ScreenCaptureAccess.preflight(),
                   let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
                   !Task.isCancelled else { return }
             let ids = Set(picker.candidates.compactMap(\.snapshot.desktopID))
@@ -88,12 +91,12 @@ struct FillView: View {
                 let locked = picker.locked.contains(index)
                 Button { picker.select(index) } label: {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 3).fill(active ? Theme.tint : chosen ? Theme.success.opacity(0.2) : Theme.well)
+                        RoundedRectangle(cornerRadius: 3).fill(active ? ModaTheme.tint : chosen ? ModaTheme.success.opacity(0.2) : ModaTheme.well)
                         if min(frame.width, frame.height) > 12 {
                             if locked || chosen { Image(systemName: locked ? "lock.fill" : "checkmark") }
                             else { Text(String(index + 1)) }
                         }
-                    }.font(.system(size: 10, weight: .semibold)).foregroundStyle(active ? Color.white : Theme.quiet)
+                    }.font(.system(size: 10, weight: .semibold)).foregroundStyle(active ? Color.white : ModaTheme.quiet)
                         .frame(width: frame.width, height: frame.height).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(locked).position(x: frame.midX, y: frame.midY)
                     .accessibilityLabel(tr("区域 \(index + 1)", "Zone \(index + 1)"))
@@ -130,7 +133,7 @@ struct FillView: View {
                 Text(verbatim: item.title.isEmpty ? app?.localizedName ?? tr("窗口", "Window") : item.title)
                     .lineLimit(1).truncationMode(.middle)
                 Spacer()
-                Text(tr("区域 \(slot + 1)", "Zone \(slot + 1)")).font(.callout).foregroundStyle(Theme.tint)
+                Text(tr("区域 \(slot + 1)", "Zone \(slot + 1)")).font(.callout).foregroundStyle(ModaTheme.tint)
                 IconAction(title: tr("移除", "Remove"), symbol: "minus.circle") {
                     picker.select(slot)
                     picker.clear()
@@ -152,15 +155,15 @@ struct FillView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: item.title.isEmpty ? name : item.title).font(.system(size: 13, weight: .medium))
                         .lineLimit(1).truncationMode(.middle)
-                    if !fits { Text(tr("此区域放不下", "Needs more space")).foregroundStyle(Theme.warning) }
+                    if !fits { Text(tr("此区域放不下", "Needs more space")).foregroundStyle(ModaTheme.warning) }
                     else if item.requiresClick || item.snapshot.desktopID == nil {
-                        Text(tr("点选原窗确认", "Click original to confirm")).foregroundStyle(Theme.quiet)
-                    } else { Text(verbatim: name).lineLimit(1).foregroundStyle(Theme.quiet) }
+                        Text(tr("点选原窗确认", "Click original to confirm")).foregroundStyle(ModaTheme.quiet)
+                    } else { Text(verbatim: name).lineLimit(1).foregroundStyle(ModaTheme.quiet) }
                 }.font(.caption)
                 Spacer(minLength: 0)
-                if highlighted && fits { Image(systemName: "arrow.right.circle.fill").foregroundStyle(Theme.tint) }
+                if highlighted && fits { Image(systemName: "arrow.right.circle.fill").foregroundStyle(ModaTheme.tint) }
             }.padding(.horizontal, 9).frame(height: 50)
-                .background(highlighted ? Theme.tint.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                .background(highlighted ? ModaTheme.tint.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 9))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(!fits).help(item.title)
             .onHover { inside in

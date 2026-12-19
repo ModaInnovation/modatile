@@ -1,4 +1,6 @@
 import AppKit
+import ModaHotKey
+import ModaPermissions
 import Testing
 @testable import modaTile
 
@@ -195,10 +197,11 @@ struct LayoutTests {
     }
 
     @Test func testAccessAndDefaults() {
-        #expect(WindowAccess.resolve(trusted: true, allApps: false) == .limited)
-        #expect(WindowAccess.resolve(trusted: true, allApps: nil) == .full)
-        #expect(WindowAccess.resolve(trusted: false, allApps: false) == .basic)
+        #expect(AccessibilityAccess.resolve(trusted: true, allApps: false) == .limited)
+        #expect(AccessibilityAccess.resolve(trusted: true, allApps: nil) == .full)
+        #expect(AccessibilityAccess.resolve(trusted: false, allApps: false) == .basic)
         #expect(Action.layout.standard.display == "⌃⌥T")
         #expect(Action.undo.standard.display == "⌃⌥Z")
+        #expect(Action.recall.standard.display == "⌃⌥R")
     }
 }

@@ -1,3 +1,5 @@
+import ModaAppCore
+import ModaDesign
 import SwiftUI
 
 @MainActor
@@ -86,13 +88,13 @@ struct PairPickerView: View {
                     Button { picker.choose(tile) } label: {
                         let bounds = CGRect(x: 0, y: 0, width: 42, height: 29)
                         ZStack(alignment: .topLeading) {
-                            zone(tile, bounds, Theme.tint)
+                            zone(tile, bounds, ModaTheme.tint)
                             if let pair = tile.pair { zone(pair, bounds, teal.opacity(0.55)) }
                         }
                         .frame(width: 42, height: 29, alignment: .topLeading)
                         .frame(maxWidth: .infinity, minHeight: 37)
-                        .background(picker.tile == tile ? Theme.tint.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(picker.tile == tile ? Theme.tint : Theme.line))
+                        .background(picker.tile == tile ? ModaTheme.tint.opacity(0.11) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(picker.tile == tile ? ModaTheme.tint : ModaTheme.line))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).help(tile.name).accessibilityLabel(tile.name)
                         .accessibilityAddTraits(picker.tile == tile ? .isSelected : [])
@@ -114,11 +116,11 @@ struct PairPickerView: View {
             HStack(spacing: 8) {
                 if let split = picker.split {
                     let distance = Int(picker.gap)
-                    Text(split.tile.name).foregroundStyle(Theme.tint)
+                    Text(split.tile.name).foregroundStyle(ModaTheme.tint)
                     Text(dimensions(split)).monospacedDigit()
-                    Text(tr("间距 \(distance) 点", "\(distance) pt gap")).foregroundStyle(Theme.quiet)
+                    Text(tr("间距 \(distance) 点", "\(distance) pt gap")).foregroundStyle(ModaTheme.quiet)
                 } else {
-                    Text(tr("空间不足，请换一扇窗口。", "Not enough room. Choose another window.")).foregroundStyle(Theme.warning)
+                    Text(tr("空间不足，请换一扇窗口。", "Not enough room. Choose another window.")).foregroundStyle(ModaTheme.warning)
                 }
                 Spacer(minLength: 0)
                 Button(picker.needsClick ? tr("点选原窗…", "Identify…") : tr("开始对照", "Compare")) {
@@ -126,8 +128,8 @@ struct PairPickerView: View {
                 }.buttonStyle(ActionStyle(prominent: true)).disabled(picker.split == nil)
             }.font(.system(size: 12))
         }
-        .padding(14).foregroundStyle(Theme.ink).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line)).preferredColorScheme(.light)
+        .padding(14).foregroundStyle(ModaTheme.ink).background(ModaTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(ModaTheme.line)).preferredColorScheme(.light)
     }
 
     private func dimensions(_ split: Split) -> String {
@@ -152,7 +154,7 @@ struct PairPickerView: View {
                 if active { Image(systemName: "checkmark").foregroundStyle(teal) }
             }
             .frame(height: 40).padding(.horizontal, 10)
-            .background(active ? teal.opacity(0.09) : hovered == index ? Theme.well : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .background(active ? teal.opacity(0.09) : hovered == index ? ModaTheme.well : .clear, in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
         .onHover { inside in
@@ -167,9 +169,9 @@ struct PairPickerView: View {
         return HStack(spacing: 7) {
             if let icon = app?.icon { Image(nsImage: icon).resizable().frame(width: primary ? 19 : 25, height: primary ? 19 : 25) }
             Text(verbatim: item.title.isEmpty ? name : item.title).font(.system(size: 13, weight: .medium))
-                .foregroundStyle(primary ? Theme.tint : Theme.ink).truncationMode(.middle)
+                .foregroundStyle(primary ? ModaTheme.tint : ModaTheme.ink).truncationMode(.middle)
             if !primary && !item.title.isEmpty && item.title != name {
-                Text(verbatim: name).font(.system(size: 12)).foregroundStyle(Theme.quiet).layoutPriority(1)
+                Text(verbatim: name).font(.system(size: 12)).foregroundStyle(ModaTheme.quiet).layoutPriority(1)
             }
         }.lineLimit(1).help(item.title.isEmpty ? name : item.title)
     }
