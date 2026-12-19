@@ -165,10 +165,34 @@ actor WindowService {
         }
     }
 
-    func isMoving(_ window: WindowRef, from start: DragOrigin, pointer: CGPoint) throws -> Bool {
-        guard let frame = window.element.frame, start.moved(to: frame, pointer: pointer) else { return false }
+    func isMoving(_ window: WindowRef, from start: DragOrigin, pointer: CGPoint,
+                  allowPointerDrag: Bool = false) throws -> Bool {
+        guard start.onTitleBar,
+              hypot(pointer.x - start.point.x, pointer.y - start.point.y) >= 3 else { return false }
+        if let frame = window.element.frame, start.moved(to: frame, pointer: pointer) {
+            try check(window.element)
+            return true
+        }
+        // 微信等自绘标题栏会延迟更新 AXPosition。起点已经命中标题栏时，按指针移动确认拖动。
+        guard allowPointerDrag else { return false }
         try check(window.element)
-        return true
+        return window.element.frame != nil
+    }
+
+    func pointerHitUnavailable(at point: CGPoint) -> Bool {
+        let root: AXUIElement
+        switch WindowAccess.current() {
+        case .basic: return false
+        case .full: root = system
+        case .limited:
+            guard let front = DesktopWindow.current().first(where: { $0.frame.contains(point) }),
+                  let app = NSRunningApplication(processIdentifier: front.pid),
+                  WindowAccess.limited.permits(app.bundleIdentifier) else { return false }
+            root = AXUIElementCreateApplication(front.pid)
+            AXUIElementSetMessagingTimeout(root, 0.18)
+        }
+        var hit: AXUIElement?
+        return AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit) != .success || hit == nil
     }
 
     func frame(of window: WindowRef) -> CGRect? { window.element.frame }
@@ -213,18 +237,28 @@ actor WindowService {
 
     private func write(_ element: AXUIElement, frame: CGRect) -> CGRect? {
         // 跨屏时先缩小以便移入小屏，再按目标屏幕约束重设尺寸。部分 App 会异步提交位置，
-        // 必须等待位置落地后再次写入尺寸，否则最后一次尺寸会被旧的窗口边界覆盖。
-        var actual: CGRect?
-        for attempt in 0..<8 {
-            guard element.resize(frame.size) else { return actual ?? element.frame }
+        // 位置落地后最多补写一次尺寸，避免反复写入造成窗口二次移动卡顿。
+        guard var actual = element.frame else { return nil }
+        func waitForFrame() -> Bool {
             Thread.sleep(forTimeInterval: 0.012)
-            guard element.position(frame.origin) else { return actual ?? element.frame }
-            Thread.sleep(forTimeInterval: 0.012)
-            guard element.resize(frame.size) else { return actual ?? element.frame }
-            Thread.sleep(forTimeInterval: 0.012)
-            actual = element.frame
-            if actual?.matches(frame, tolerance: 1) == true { return actual }
-            if attempt < 7 { Thread.sleep(forTimeInterval: 0.012) }
+            guard let next = element.frame else { return false }
+            actual = next
+            return true
+        }
+        if !actual.size.matches(frame.size, tolerance: 1) {
+            guard element.resize(frame.size), waitForFrame() else { return actual }
+        }
+        if !actual.origin.matches(frame.origin, tolerance: 1) {
+            guard element.position(frame.origin), waitForFrame() else { return actual }
+        }
+        if !actual.size.matches(frame.size, tolerance: 1) {
+            guard element.resize(frame.size), waitForFrame() else { return actual }
+        }
+        if !actual.origin.matches(frame.origin, tolerance: 1) {
+            guard element.position(frame.origin), waitForFrame() else { return actual }
+        }
+        if !actual.size.matches(frame.size, tolerance: 1) {
+            guard element.resize(frame.size), waitForFrame() else { return actual }
         }
         return actual
     }

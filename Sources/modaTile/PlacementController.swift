@@ -31,15 +31,17 @@ final class PlacementController {
     private final class Drag {
         let start: CGPoint
         let original: Snapshot
+        let allowPointerDrag: Bool
         var checking = false
         var cancelled = false
         var engaged = false
         var display: Display?
         var startedUnderPanel = false
 
-        init(start: CGPoint, original: Snapshot) {
+        init(start: CGPoint, original: Snapshot, allowPointerDrag: Bool) {
             self.start = start
             self.original = original
+            self.allowPointerDrag = allowPointerDrag
         }
     }
 
@@ -423,7 +425,9 @@ final class PlacementController {
             let point = CGPoint(x: start.x, y: top - start.y)
             guard let target = await windows.underPointer(point), current == generation,
                   NSEvent.pressedMouseButtons & 1 != 0 else { return }
-            drag = Drag(start: point, original: target)
+            let allowPointerDrag = await windows.pointerHitUnavailable(at: point)
+            guard current == generation else { return }
+            drag = Drag(start: point, original: target, allowPointerDrag: allowPointerDrag)
             // 只在按住标题栏时采样。系统拖动跟踪期间，AppKit 可能合并或省略鼠标事件。
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.sample() }
@@ -474,7 +478,8 @@ final class PlacementController {
             if !drag.engaged {
                 do {
                     let origin = DragOrigin(frame: drag.original.frame, point: drag.start)
-                    guard try await windows.isMoving(drag.original.window, from: origin, pointer: pointer), self.drag === drag else { return }
+                    guard try await windows.isMoving(drag.original.window, from: origin, pointer: pointer,
+                                                     allowPointerDrag: drag.allowPointerDrag), self.drag === drag else { return }
                 } catch {
                     guard self.drag === drag else { return }
                     cancel()
@@ -514,7 +519,7 @@ final class PlacementController {
         }
         guard drag.engaged, !drag.startedUnderPanel, trigger.held(flags), let screen = panel.screenInfo,
               panel.frame.contains(point) else {
-            cancel()
+            recordFreeDrag(drag)
             return
         }
         if let hit = panel.zone(at: point) {
@@ -525,9 +530,27 @@ final class PlacementController {
         }
         let tile = panel.tile(at: point)
         let pair = last?.tile.pair == tile ? last : nil
-        cancel()
         if let tile {
+            cancel()
             apply(drag.original, tile: tile, screen: screen, afterDrag: true, pair: pair)
+        } else {
+            recordFreeDrag(drag)
+        }
+    }
+
+    private func recordFreeDrag(_ drag: Drag) {
+        let original = drag.original
+        cancel()
+        let expectedGeneration = generation
+        Task { [self] in
+            try? await Task.sleep(for: .milliseconds(45))
+            guard let current = await windows.frame(of: original.window),
+                  !current.matches(original.frame, tolerance: 1),
+                  generation == expectedGeneration else { return }
+            let screens = Display.current()
+            guard let display = Display.containing(current, in: screens) else { return }
+            history.record([Placement(before: original, after: current, display: display, tile: .fill,
+                                     desktopID: original.desktopID)], as: .placement)
         }
     }
 

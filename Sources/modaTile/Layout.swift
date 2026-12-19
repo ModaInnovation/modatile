@@ -279,6 +279,18 @@ extension CGRect {
     }
 }
 
+extension CGSize {
+    func matches(_ other: CGSize, tolerance: CGFloat = 1) -> Bool {
+        abs(width - other.width) <= tolerance && abs(height - other.height) <= tolerance
+    }
+}
+
+extension CGPoint {
+    func matches(_ other: CGPoint, tolerance: CGFloat = 1) -> Bool {
+        abs(x - other.x) <= tolerance && abs(y - other.y) <= tolerance
+    }
+}
+
 struct DragOrigin {
     let frame: CGRect
     let point: CGPoint
