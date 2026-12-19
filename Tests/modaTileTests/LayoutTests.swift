@@ -153,6 +153,8 @@ struct LayoutTests {
         #expect(!origin.moved(to: frame.offsetBy(dx: -30, dy: 0), pointer: pointer))
         #expect(origin.moved(to: frame.offsetBy(dx: 49, dy: 29), pointer: pointer))
         #expect(!DragOrigin(frame: frame, point: CGPoint(x: 140, y: 290)).onTitleBar)
+        #expect(DragOrigin(frame: frame, point: CGPoint(x: 120, y: 290)).inLeftSidebar)
+        #expect(!DragOrigin(frame: frame, point: CGPoint(x: 220, y: 290)).inLeftSidebar)
         #expect(Trigger.shift.held([.shift, .capsLock]))
         #expect(Trigger.automatic.held([]))
         #expect(Trigger.automatic.held(.shift))

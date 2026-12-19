@@ -44,7 +44,7 @@ modaTile follows the order of **Preferred Languages** in **System Settings → G
 
 | Action | How to use it |
 | --- | --- |
-| Place a window | Drag the title bar and release over a zone in the strip at the top of the pointer’s display. Automatic is the default. |
+| Place a window | Drag the title bar and release over a zone in the strip at the top of the pointer’s display. In WeChat, the blank left sidebar also starts a drag. Automatic is the default. |
 | Move freely | Release outside the zones to leave the window where you dragged it. Press ⌃⌥Z to restore the original position. |
 | Choose a layout | Press ⌃⌥T to open the panel on the active window’s display. Use the arrow keys and press Return, or click a zone. |
 | Compare two windows | In the layout panel, press Tab or click **Pair with window**. Use ↑ and ↓ to choose a reference window and ← and → to change the split. Press Return to apply. |
