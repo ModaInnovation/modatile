@@ -137,12 +137,17 @@ actor WindowService {
         }
         var hit: AXUIElement?
         let status = AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit)
+        let hitUnavailable = status != .success || hit == nil
         let window = status == .success ? hit?.child(kAXWindowAttribute) ?? hit : nil
             ?? windowMatchingDesktopFrame(at: point)
         guard let window else { return nil }
         var pid: pid_t = 0
         guard AXUIElementGetPid(window, &pid) == .success, pid != getpid(),
-              let frame = window.frame, !titleBarOnly || DragOrigin(frame: frame, point: point).onTitleBar,
+              let frame = window.frame,
+              !titleBarOnly || DragOrigin(frame: frame, point: point).onTitleBar
+                  || (hitUnavailable
+                      && NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.tencent.xinWeChat"
+                      && DragOrigin(frame: frame, point: point).inLeftSidebar),
               window.attribute(kAXRoleAttribute) as? String == kAXWindowRole else { return nil }
         var snapshot = Snapshot(window: WindowRef(element: window), frame: frame)
         let visible = DesktopWindow.current()
@@ -167,7 +172,7 @@ actor WindowService {
 
     func isMoving(_ window: WindowRef, from start: DragOrigin, pointer: CGPoint,
                   allowPointerDrag: Bool = false) throws -> Bool {
-        guard start.onTitleBar,
+        guard (start.onTitleBar || allowPointerDrag),
               hypot(pointer.x - start.point.x, pointer.y - start.point.y) >= 3 else { return false }
         if let frame = window.element.frame, start.moved(to: frame, pointer: pointer) {
             try check(window.element)

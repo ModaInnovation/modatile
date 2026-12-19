@@ -297,6 +297,10 @@ struct DragOrigin {
 
     var onTitleBar: Bool { frame.contains(point) && point.y - frame.minY < 90 }
 
+    var inLeftSidebar: Bool {
+        frame.contains(point) && point.x - frame.minX < min(140, frame.width * 0.2)
+    }
+
     // 只在窗口随指针平移后触发，以排除文字选择、拉伸边缘和拖动标签页。
     func moved(to current: CGRect, pointer: CGPoint) -> Bool {
         let dx = current.minX - frame.minX, dy = current.minY - frame.minY
