@@ -32,6 +32,11 @@ struct LayoutTests {
                     }
                 }
                 #expect(Tile.fill.frame(in: bounds, gap: gap) == expected)
+                let centered = Tile.center.frame(in: bounds, gap: gap)
+                #expect(abs(centered.midX - expected.midX) <= 1)
+                #expect(abs(centered.midY - expected.midY) <= 1)
+                #expect(abs(centered.width - (expected.width * 0.70).rounded()) <= 1)
+                #expect(abs(centered.height - (expected.height * 0.80).rounded()) <= 1)
                 let tl = Tile.topLeft.frame(in: bounds, gap: gap)
                 let br = Tile.bottomRight.frame(in: bounds, gap: gap)
                 #expect(tl.maxX + gap == br.minX)
@@ -73,8 +78,8 @@ struct LayoutTests {
 
     @Test func testPalette() {
         let geometry = PaletteGeometry(width: 494)
-        #expect(Tile.groups.flatMap { $0 } == Tile.allCases)
-        #expect(Tile.allCases.count == 13)
+        #expect(Tile.groups.flatMap { $0 } == Tile.allCases.filter { $0 != .center })
+        #expect(Tile.allCases.count == 14)
         let portrait = PaletteGeometry(width: 588, portrait: true)
         #expect(portrait.groups.first == [.top, .bottom])
         #expect(portrait.hit(CGPoint(x: 42, y: 60)) == .bottom)
@@ -104,7 +109,8 @@ struct LayoutTests {
                 for direction in [Direction.up, .down, .left, .right] { reached.insert(tile.neighbor(direction)) }
             }
         }
-        #expect(reached == Set(Tile.allCases))
+        #expect(reached == Set(Tile.allCases.filter { $0 != .center }))
+        #expect(Tile.center.neighbor(.right) == .left)
     }
 
     @Test func testDragStrip() {
@@ -114,7 +120,7 @@ struct LayoutTests {
                 let frame = display.dragPanelFrame(size: strip.size)
                 #expect(display.visible.contains(frame))
                 #expect(frame.midX == display.visible.midX)
-                #expect(frame.maxY == display.visible.maxY - 12)
+                #expect(frame.maxY == display.visible.maxY)
                 for (index, tiles) in strip.groups.enumerated() {
                     let group = strip.group(index)
                     if hasTemplate { #expect(!group.intersects(strip.templateFrame(0))) }
@@ -203,5 +209,22 @@ struct LayoutTests {
         #expect(Action.layout.standard.display == "⌃⌥T")
         #expect(Action.undo.standard.display == "⌃⌥Z")
         #expect(Action.recall.standard.display == "⌃⌥R")
+        #expect(Action.leftHalf.standard.display == "⌃⌥←")
+        #expect(Action.rightHalf.standard.display == "⌃⌥→")
+        #expect(Action.topHalf.standard.display == "⌃⌥↑")
+        #expect(Action.bottomHalf.standard.display == "⌃⌥↓")
+        #expect(Action.fill.standard.display == "⌃⌥↩")
+        #expect(Action.center.standard.display == "⌃⌥C")
+        #expect(Action.topLeft.standard.display == "⌃⌥U")
+        #expect(Action.topRight.standard.display == "⌃⌥I")
+        #expect(Action.bottomLeft.standard.display == "⌃⌥J")
+        #expect(Action.bottomRight.standard.display == "⌃⌥K")
+        #expect(Action.previousDisplay.standard.display == "⌃⌥⌘←")
+        #expect(Action.nextDisplay.standard.display == "⌃⌥⌘→")
+        #expect(Action.restore.standard.display == "⌃⌥⌫")
+        let grouped = ShortcutGroup.allCases.flatMap(\.actions)
+        #expect(grouped.count == Action.allCases.count)
+        #expect(Set(grouped) == Set(Action.allCases))
+        #expect(Set(Action.allCases.map(\.standard.id)).count == Action.allCases.count)
     }
 }

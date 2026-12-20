@@ -172,7 +172,7 @@ struct ScreenOutline: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 8)
-            .fill(.white)
+            .fill(ModaTheme.card)
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ModaTheme.ink.opacity(0.16), lineWidth: 1))
             .shadow(color: ModaTheme.ink.opacity(0.09), radius: 2, y: 1)
             .frame(width: frame.width, height: frame.height)

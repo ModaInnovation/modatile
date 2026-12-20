@@ -70,7 +70,6 @@ final class PairPicker: ObservableObject {
 struct PairPickerView: View {
     @ObservedObject var picker: PairPicker
     @ViewState private var hovered: Int?
-    private let teal = Color(red: 0.04, green: 0.49, blue: 0.49)
 
     var body: some View {
         VStack(spacing: 10) {
@@ -89,7 +88,7 @@ struct PairPickerView: View {
                         let bounds = CGRect(x: 0, y: 0, width: 42, height: 29)
                         ZStack(alignment: .topLeading) {
                             zone(tile, bounds, ModaTheme.tint)
-                            if let pair = tile.pair { zone(pair, bounds, teal.opacity(0.55)) }
+                            if let pair = tile.pair { zone(pair, bounds, TileTheme.companion.opacity(0.62)) }
                         }
                         .frame(width: 42, height: 29, alignment: .topLeading)
                         .frame(maxWidth: .infinity, minHeight: 37)
@@ -128,8 +127,11 @@ struct PairPickerView: View {
                 }.buttonStyle(ActionStyle(prominent: true)).disabled(picker.split == nil)
             }.font(.system(size: 12))
         }
-        .padding(14).foregroundStyle(ModaTheme.ink).background(ModaTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(ModaTheme.line)).preferredColorScheme(.light)
+        .padding(14).foregroundStyle(ModaTheme.ink)
+        .background {
+            ModaVisualEffectView(material: .popover, blendingMode: .behindWindow, state: .active, cornerRadius: 16)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(ModaTheme.line))
     }
 
     private func dimensions(_ split: Split) -> String {
@@ -151,10 +153,10 @@ struct PairPickerView: View {
             HStack(spacing: 10) {
                 windowLabel(candidate, primary: false)
                 Spacer(minLength: 2)
-                if active { Image(systemName: "checkmark").foregroundStyle(teal) }
+                if active { Image(systemName: "checkmark").foregroundStyle(TileTheme.companion) }
             }
             .frame(height: 40).padding(.horizontal, 10)
-            .background(active ? teal.opacity(0.09) : hovered == index ? ModaTheme.well : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .background(active ? TileTheme.companion.opacity(0.11) : hovered == index ? ModaTheme.well : .clear, in: RoundedRectangle(cornerRadius: 8))
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
         .onHover { inside in

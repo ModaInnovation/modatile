@@ -27,13 +27,14 @@ struct WindowGroupTests {
         #expect(!history.comparing)
         #expect(history.last?.desktopID == 3)
         history.finishUndo()
-        #expect(history.undo.isEmpty)
+        #expect(history.comparing)
+        #expect(history.undo.map(\.desktopID) == [1, 2])
         #expect(history.group.map(\.desktopID) == [1, 2])
         history.record([placement(3), placement(4)], as: .placement)
         history.finishUndo()
         #expect(history.group.map(\.desktopID) == [1, 2])
-        history.record(pair, as: .comparison)
         history.finishUndo()
+        #expect(history.undo.isEmpty)
         #expect(history.group.isEmpty)
     }
 
@@ -159,14 +160,22 @@ struct WindowGroupTests {
         defer { defaults.removePersistentDomain(forName: domain) }
         var prior: [Action: KeyCombo] = [.layout: Action.recall.standard]
         defaults.set(try JSONEncoder().encode(prior), forKey: "shortcuts")
-        #expect(Shortcuts.makeModaTile(defaults: defaults).bindings == prior)
+        let loadedFirst = Shortcuts.makeModaTile(defaults: defaults)
+        #expect(loadedFirst.bindings[.layout] == Action.recall.standard)
+        #expect(loadedFirst.bindings[.recall] == nil)
+        #expect(loadedFirst.bindings[.leftHalf] == Action.leftHalf.standard)
         prior[.layout] = Action.layout.standard
         defaults.set(try JSONEncoder().encode(prior), forKey: "shortcuts")
+        defaults.removeObject(forKey: Shortcuts.recallMigrationKey)
+        defaults.removeObject(forKey: Shortcuts.directShortcutsMigrationKey)
         let keys = Shortcuts.makeModaTile(defaults: defaults)
         #expect(keys.bindings[.undo] == nil)
         #expect(keys.bindings[.recall]?.display == "⌃⌥R")
         keys.assign(nil, to: .recall)
-        #expect(Shortcuts.makeModaTile(defaults: defaults).bindings == prior)
+        let reloaded = Shortcuts.makeModaTile(defaults: defaults)
+        #expect(reloaded.bindings[.recall] == nil)
+        #expect(reloaded.bindings[.layout] == Action.layout.standard)
+        #expect(reloaded.bindings[.undo] == nil)
     }
 
     @Test @MainActor func rawLegacyUserDefaultsShortcutsPayloadDecodedLosslessly() throws {

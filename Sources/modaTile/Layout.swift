@@ -20,7 +20,7 @@ enum LayoutPreset: String, CaseIterable, Codable, Sendable {
 
 enum Tile: Int, CaseIterable {
     case left, right, wideLeft, narrowRight, narrowLeft, wideRight
-    case top, bottom, topLeft, topRight, bottomLeft, bottomRight, fill
+    case top, bottom, topLeft, topRight, bottomLeft, bottomRight, fill, center
 
     static let groups = LayoutPreset.allCases.map(\.tiles)
     var groupName: String {
@@ -29,7 +29,7 @@ enum Tile: Int, CaseIterable {
         case .wideLeft, .narrowRight: tr("左宽", "Wide left")
         case .narrowLeft, .wideRight: tr("右宽", "Wide right")
         case .top, .bottom: tr("上下", "Stack")
-        case .fill: name
+        case .fill, .center: name
         default: tr("四角", "Quarters")
         }
     }
@@ -49,6 +49,7 @@ enum Tile: Int, CaseIterable {
         case .bottomLeft: tr("左下角", "Bottom left")
         case .bottomRight: tr("右下角", "Bottom right")
         case .fill: tr("填满", "Fill")
+        case .center: tr("居中", "Center")
         }
     }
 
@@ -92,6 +93,13 @@ enum Tile: Int, CaseIterable {
         let padding = max(0, min(gap.rounded(), floor(min(bounds.width, bounds.height) / 6)))
         let area = bounds.insetBy(dx: padding, dy: padding)
         if self == .fill { return area }
+        if self == .center {
+            let width = (area.width * 0.70).rounded()
+            let height = (area.height * 0.80).rounded()
+            let x = (area.midX - width / 2).rounded()
+            let y = (area.midY - height / 2).rounded()
+            return CGRect(x: x, y: y, width: width, height: height)
+        }
         let share: CGFloat
         switch self {
         case .wideLeft, .narrowRight: share = 2.0 / 3
@@ -122,7 +130,7 @@ enum Tile: Int, CaseIterable {
             if self == .bottomRight && direction == .right { return .fill }
             let order = PaletteGeometry(width: 0, portrait: portrait).groups.flatMap { $0 }
             let start: Tile = self == .bottomLeft && direction == .left ? .topLeft : self
-            guard let index = order.firstIndex(of: start) else { return self }
+            guard let index = order.firstIndex(of: start) else { return order.first ?? self }
             return order[(index + (direction == .right ? 1 : -1) + order.count) % order.count]
         }
     }
@@ -190,8 +198,32 @@ struct Display: Equatable {
     }
 
     func dragPanelFrame(size: CGSize) -> CGRect {
-        CGRect(x: (visible.midX - size.width / 2).rounded(), y: visible.maxY - 12 - size.height,
+        CGRect(x: (visible.midX - size.width / 2).rounded(), y: visible.maxY - size.height,
                width: size.width, height: size.height)
+    }
+
+    static func adjacent(to current: Display, in displays: [Display], direction: Int) -> Display? {
+        let sorted = displays.sorted {
+            if abs($0.frame.minX - $1.frame.minX) > 1 { return $0.frame.minX < $1.frame.minX }
+            return $0.frame.minY < $1.frame.minY
+        }
+        guard sorted.count > 1,
+              let index = sorted.firstIndex(where: { $0.hasSameIdentity(as: current) }) else { return nil }
+        let next = (index + direction + sorted.count * 2) % sorted.count
+        return sorted[next]
+    }
+
+    static func movedFrame(_ frame: CGRect, from source: Display, to target: Display, gap: CGFloat) -> CGRect {
+        let src = source.workArea
+        let dst = target.workArea.insetBy(dx: gap, dy: gap)
+        guard src.width > 0, src.height > 0, dst.width > 0, dst.height > 0 else { return dst }
+        let relX = (frame.minX - src.minX) / src.width
+        let relY = (frame.minY - src.minY) / src.height
+        let width = min(frame.width, dst.width)
+        let height = min(frame.height, dst.height)
+        let x = max(dst.minX, min(dst.minX + relX * dst.width, dst.maxX - width))
+        let y = max(dst.minY, min(dst.minY + relY * dst.height, dst.maxY - height))
+        return CGRect(x: x, y: y, width: width, height: height).integral
     }
 }
 

@@ -100,7 +100,7 @@ struct TemplateEditor: View {
                         .foregroundStyle(active ? ModaTheme.tint : ModaTheme.quiet)
                         .frame(width: max(1, rect.width), height: max(1, rect.height))
                         .background(ModaTheme.tint.opacity(active ? 0.1 : 0), in: RoundedRectangle(cornerRadius: 8))
-                        .background(.white, in: RoundedRectangle(cornerRadius: 8))
+                        .background(ModaTheme.card, in: RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? ModaTheme.tint : ModaTheme.line, lineWidth: active ? 1.5 : 1))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).position(x: rect.midX, y: rect.midY)

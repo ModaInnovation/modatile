@@ -30,7 +30,7 @@ struct TileDiagnosticSnapshot: Equatable, Sendable {
         screenCaptureAccess: false,
         screenCount: 0,
         dragTrigger: .automatic,
-        fillMode: .icons,
+        fillMode: .off,
         windowGap: 10,
         loginItemEnabled: false
     )

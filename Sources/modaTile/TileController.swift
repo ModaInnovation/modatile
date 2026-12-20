@@ -8,10 +8,17 @@ import ModaUpdate
 import SwiftUI
 
 @MainActor
-final class TileController: NSObject, ObservableObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+final class TileController: NSObject, ObservableObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
+    static let onboardingCompletedKey = "hasCompletedOnboarding"
+
+    nonisolated static func shouldShowOnboardingOnLaunch(hasCompletedOnboarding: Bool, access: AccessibilityAccess) -> Bool {
+        !hasCompletedOnboarding || access == .basic
+    }
+
     let shortcuts = Shortcuts.makeModaTile()
     let templates = Templates()
     let loginItem = LoginItemController()
+    let permissionMonitor = PermissionMonitor(kinds: [.accessibility])
     let diagnostics: DiagnosticCenter = .shared
     let diagnosticStore = TileDiagnosticSnapshotStore()
     lazy var diagnosticContributor = TileDiagnosticContributor(store: diagnosticStore) { [weak self] in
@@ -23,16 +30,18 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
     private lazy var placement = PlacementController(templates: templates)
     private var status: NSStatusItem?
+    private var popover: NSPopover?
+    private var afterPopoverClose: (() -> Void)?
+    private var lastExternalApp: NSRunningApplication?
     private var settings: ModaSettingsWindow?
-    private var menuApp: NSRunningApplication?
-    private var menuLookup: Task<Void, Never>?
+    private var onboardingWindow: NSWindow?
     private var displayRefreshTask: Task<Void, Never>?
     @Published var page: SettingsPage = .layouts
     @Published private(set) var access = AccessibilityAccess.current()
     @Published private(set) var screenCaptureAccess = ScreenCaptureAccess.preflight()
     @Published private(set) var accessTarget: NSRunningApplication?
     @Published var message = ""
-    @Published var fillMode = FillMode(rawValue: UserDefaults.standard.string(forKey: "fillMode") ?? "") ?? .icons {
+    @Published var fillMode = FillMode(rawValue: UserDefaults.standard.string(forKey: "fillMode") ?? "") ?? .off {
         didSet {
             UserDefaults.standard.set(fillMode.rawValue, forKey: "fillMode")
             placement.fillMode = fillMode
@@ -46,6 +55,24 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             syncDiagnosticSnapshot()
         }
     }
+    @Published var edgeSnapEnabled = UserDefaults.standard.object(forKey: "edgeSnapEnabled") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(edgeSnapEnabled, forKey: "edgeSnapEnabled")
+            placement.edgeSnapEnabled = edgeSnapEnabled
+        }
+    }
+    @Published var alwaysShowStripOnDrag = UserDefaults.standard.bool(forKey: "alwaysShowStripOnDrag") {
+        didSet {
+            UserDefaults.standard.set(alwaysShowStripOnDrag, forKey: "alwaysShowStripOnDrag")
+            placement.alwaysShowStripOnDrag = alwaysShowStripOnDrag
+        }
+    }
+    @Published var confirmMinSizeAdjustment = UserDefaults.standard.bool(forKey: "confirmMinSizeAdjustment") {
+        didSet {
+            UserDefaults.standard.set(confirmMinSizeAdjustment, forKey: "confirmMinSizeAdjustment")
+            placement.confirmMinSizeAdjustment = confirmMinSizeAdjustment
+        }
+    }
     @Published var gap = min(32, max(0, UserDefaults.standard.object(forKey: "gap") as? Int ?? 10)) {
         didSet {
             UserDefaults.standard.set(gap, forKey: "gap")
@@ -54,8 +81,22 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         }
     }
 
+    var canUndoPlacement: Bool { placement.canUndo }
+    var canRecallGroup: Bool { placement.canRecall }
+    var canContinueArranging: Bool { placement.canContinue }
+    var needsMainWindow: Bool { placement.needsMain }
+    var isComparing: Bool { placement.comparing }
+
     override init() {
         super.init()
+        permissionMonitor.onStatusChanged = { [weak self] kind, _, _ in
+            guard kind == .accessibility else { return }
+            self?.refreshAccess()
+        }
+        permissionMonitor.onGranted = { [weak self] kind in
+            guard kind == .accessibility else { return }
+            self?.refreshAccess()
+        }
         syncDiagnosticSnapshot()
     }
 
@@ -65,6 +106,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             TileDiagnostics.recordReopenFailure(center: diagnostics, error: error)
         }) else { exit(0) }
 
+        ModaAppearancePreference.shared.applyToApplication()
         UpdateCenter.shared.onEvent = diagnostics.updateEventHandler()
         shortcuts.onFailure = { [diagnostics] action, combo, reason in
             TileDiagnostics.recordHotKeyFailure(center: diagnostics, action: action, combo: combo, reason: reason)
@@ -74,6 +116,9 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
 
         placement.fillMode = fillMode
         placement.trigger = trigger
+        placement.edgeSnapEnabled = edgeSnapEnabled
+        placement.alwaysShowStripOnDrag = alwaysShowStripOnDrag
+        placement.confirmMinSizeAdjustment = confirmMinSizeAdjustment
         placement.gap = CGFloat(gap)
         placement.needsAccess = { [weak self] app in
             self?.page = .layouts
@@ -81,20 +126,25 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             self?.accessTarget = app
         }
         placement.layoutShortcut = { [weak self] in
-            guard let keys = self?.shortcuts, !keys.failed.contains(.layout) else { return nil }
-            return keys.bindings[.layout]?.display
+            self?.activeShortcutDisplay(.layout)
+        }
+        placement.undoShortcut = { [weak self] in
+            self?.activeShortcutDisplay(.undo)
         }
         shortcuts.perform = { [weak self] action in
             guard let self else { return }
+            let front = NSWorkspace.shared.frontmostApplication
             switch action {
-            case .layout: placement.choose(for: NSWorkspace.shared.frontmostApplication)
+            case .layout: placement.choose(for: front)
             case .undo: placement.undo()
             case .recall: placement.recall()
+            default: placement.performDirect(action, for: front)
             }
         }
         shortcuts.start()
         placement.start()
         UpdateCenter.shared.start()
+
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let icon = NSImage(size: CGSize(width: 18, height: 18), flipped: false) { _ in
             NSColor.black.setFill()
@@ -103,14 +153,15 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             return true
         }
         icon.isTemplate = true
-        item.button?.image = icon
-        item.button?.toolTip = "modaTile"
-        item.button?.setAccessibilityLabel("modaTile")
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.delegate = self
-        item.menu = menu
+        if let button = item.button {
+            button.image = icon
+            button.toolTip = "modaTile"
+            button.setAccessibilityLabel("modaTile")
+            button.target = self
+            button.action = #selector(togglePopover(_:))
+        }
         status = item
+
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshSystemLocale),
@@ -122,7 +173,118 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         workspace.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.screensDidWakeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(screensSleeping), name: NSWorkspace.screensDidSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        if !loginItem.isEnabled || access == .basic { showSettings() }
+        workspace.addObserver(self, selector: #selector(externalAppActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
+            lastExternalApp = front
+        }
+
+        // Never pop Settings/Onboarding solely because loginItem is disabled.
+        let completedOnboarding = UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
+        if Self.shouldShowOnboardingOnLaunch(hasCompletedOnboarding: completedOnboarding, access: access) {
+            showOnboarding()
+        }
+    }
+
+    @objc private func externalAppActivated(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.processIdentifier != getpid(),
+              !app.isTerminated else { return }
+        lastExternalApp = app
+    }
+
+    private func resolvedTargetApp() -> NSRunningApplication? {
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid(), !front.isTerminated {
+            return front
+        }
+        if let cached = lastExternalApp, cached.processIdentifier != getpid(), !cached.isTerminated {
+            return cached
+        }
+        return nil
+    }
+
+    @objc private func togglePopover(_ sender: NSStatusBarButton) {
+        if let popover, popover.isShown {
+            popover.performClose(sender)
+            return
+        }
+        let targetApp = resolvedTargetApp()
+        let panel = popover ?? {
+            let next = NSPopover()
+            next.behavior = .transient
+            next.animates = true
+            next.delegate = self
+            self.popover = next
+            return next
+        }()
+        let view = MenuBarPopoverView(app: self, targetApp: targetApp) { [weak self, weak panel] completion in
+            self?.afterPopoverClose = completion
+            panel?.performClose(nil)
+            // Fallback in case popover was already closed without triggering delegate.
+            if panel?.isShown != true, let pending = self?.afterPopoverClose {
+                self?.afterPopoverClose = nil
+                pending()
+            }
+        }
+        let host = NSHostingController(rootView: view)
+        panel.contentViewController = host
+        panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        panel.contentViewController?.view.window?.makeKey()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard let pending = afterPopoverClose else { return }
+        afterPopoverClose = nil
+        pending()
+    }
+
+    func activeShortcutDisplay(_ action: Action) -> String? {
+        guard !shortcuts.failed.contains(action) else { return nil }
+        return shortcuts.bindings[action]?.display
+    }
+
+    func groupStatus() async throws -> [GroupMemberStatus] {
+        try await placement.groupStatus()
+    }
+
+    func applyQuickTile(_ tile: Tile, for app: NSRunningApplication?) { placement.applyQuickTile(tile, for: app) }
+    func chooseLayout(for app: NSRunningApplication?) { placement.choose(for: app) }
+    func continueArranging() { placement.continueArranging() }
+    func recallGroup() { placement.recall() }
+    func recallMember(_ window: WindowRef) { placement.recall(member: window) }
+    func selectMain(from app: NSRunningApplication?) { placement.recall(selectingMainFrom: app) }
+    func undoLayout() { placement.undo() }
+    func restoreOriginal(for app: NSRunningApplication?) { placement.restoreOriginal(for: app) }
+
+    func showOnboarding() {
+        placement.cancel()
+        refresh()
+        if onboardingWindow == nil {
+            let view = OnboardingView(app: self) { [weak self] in
+                UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
+                self?.onboardingWindow?.close()
+                self?.onboardingWindow = nil
+            }
+            let host = NSHostingController(rootView: view)
+            let window = NSWindow(contentViewController: host)
+            window.title = tr("欢迎使用 modaTile", "Welcome to modaTile")
+            window.styleMask = [.titled, .closable, .fullSizeContentView]
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.isReleasedWhenClosed = false
+            window.center()
+            window.delegate = self
+            onboardingWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        onboardingWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let closing = notification.object as? NSWindow, closing === onboardingWindow {
+            UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
+            permissionMonitor.stopPolling()
+            onboardingWindow = nil
+        }
     }
 
     @objc private func displayChanged() {
@@ -151,9 +313,11 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
 
     func applicationWillTerminate(_ notification: Notification) {
         displayRefreshTask?.cancel()
+        permissionMonitor.stopPolling()
         placement.stop()
         shortcuts.stop()
         NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -224,6 +388,8 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         if !AccessibilityAccess.openSettings(promptScope: scope) {
             message = tr("请手动打开「\(AccessPane.current.fullPath())」。",
                          "Open \(AccessPane.current.fullPath()).")
+        } else {
+            permissionMonitor.startPolling(for: .accessibility)
         }
         refreshAccess()
     }
@@ -242,7 +408,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         if settings == nil {
             let window = ModaSettingsWindow(
                 title: SettingsView.windowTitle,
-                size: CGSize(width: 800, height: 640),
+                size: CGSize(width: 800, height: 660),
                 tabCount: SettingsPage.allCases.count,
                 onSelectTabIndex: { [weak self] index in
                     guard let self, SettingsPage.allCases.indices.contains(index) else { return }
@@ -254,9 +420,10 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
                 },
                 onWillClose: { [weak self] in
                     self?.shortcuts.cancelRecording()
+                    self?.permissionMonitor.stopPolling()
                 }
             ) {
-                SettingsView(app: self).appLocale()
+                SettingsView(app: self).appLocale().modaAppearance()
             }
             window.delegate = self
             settings = window
@@ -302,88 +469,11 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         if settings?.isKeyWindow != true { showSettings() }
     }
 
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menuLookup?.cancel()
-        menuApp = NSWorkspace.shared.frontmostApplication
-        menu.removeAllItems()
-        func add(_ title: String, _ symbol: String, _ action: Selector, enabled: Bool = true) {
-            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            item.target = self
-            item.isEnabled = enabled
-        }
-        func title(_ action: Action) -> String {
-            let name = action == .undo && placement.comparing ? tr("结束对照", "End comparison") : action.title
-            guard let combo = shortcuts.bindings[action], !shortcuts.failed.contains(action) else { return name }
-            return name + "　" + combo.display
-        }
-        add(title(.layout), Action.layout.symbol, #selector(chooseLayout))
-        if placement.canContinue {
-            add(tr("接着排…", "Continue arranging…"), "rectangle.grid.2x2", #selector(continueArranging))
-        }
-        add(title(.recall), Action.recall.symbol, #selector(recallGroup), enabled: placement.canRecall)
-        if placement.canRecall { addGroupMenu(to: menu) }
-        if placement.needsMain {
-            add(tr("设为主窗", "Set as main window"), "macwindow", #selector(selectMain), enabled: menuApp != nil)
-        }
-        add(title(.undo), Action.undo.symbol, #selector(undoLayout), enabled: placement.canUndo)
-        menu.addItem(.separator())
-        add(tr("设置…", "Settings…"), "gearshape", #selector(showSettings))
-        if let version = UpdateCenter.shared.availableVersion {
-            add(tr("更新到 ", "Update to ") + version, "arrow.down.circle.fill", #selector(checkUpdates))
-        } else {
-            add(tr("检测更新…", "Check for Updates…"), "arrow.triangle.2.circlepath", #selector(checkUpdates))
-        }
-        menu.addItem(.separator())
-        add(tr("退出 modaTile", "Quit modaTile"), "power", #selector(quit))
-    }
-
-    func menuDidClose(_ menu: NSMenu) {
-        menuLookup?.cancel()
-        menuLookup = nil
-    }
-
-    private func addGroupMenu(to menu: NSMenu) {
-        let title = tr("组内窗口", "Group windows")
-        let parent = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
-        parent.image = NSImage(systemSymbolName: "macwindow.on.rectangle", accessibilityDescription: nil)
-        let members = NSMenu(title: title)
-        members.autoenablesItems = false
-        parent.submenu = members
-        members.addItem(withTitle: tr("正在检查…", "Checking…"), action: nil, keyEquivalent: "").isEnabled = false
-        menuLookup = Task { [weak self] in
-            guard let self, let rows = try? await placement.groupStatus(), !Task.isCancelled else { return }
-            let ready = rows.filter { $0.issue == nil }.count
-            parent.title = title + tr("（\(ready)／\(rows.count) 可用）", " (\(ready)/\(rows.count) available)")
-            members.removeAllItems()
-            members.addItem(.sectionHeader(title: tr("选择主窗并回组", "Choose a main window and return")))
-            for (index, row) in rows.enumerated() {
-                let name = row.name.count > 52 ? String(row.name.prefix(25)) + "…" + String(row.name.suffix(24)) : row.name
-                let reason = row.issue.map { " · " + $0.reason } ?? ""
-                let item = members.addItem(withTitle: name + reason, action: #selector(recallMember(_:)), keyEquivalent: "")
-                item.state = index == 0 ? .on : .off
-                item.toolTip = row.name + reason
-                item.isEnabled = row.issue == nil
-                item.representedObject = row.window
-                item.target = self
-            }
-        }
-    }
-
-    @objc private func recallMember(_ sender: NSMenuItem) {
-        guard let window = sender.representedObject as? WindowRef else { return }
-        placement.recall(member: window)
-    }
-
-    @objc private func chooseLayout() { placement.choose(for: menuApp) }
-    @objc private func undoLayout() { placement.undo() }
-    @objc private func recallGroup() { placement.recall() }
-    @objc private func selectMain() { placement.recall(selectingMainFrom: menuApp) }
-    @objc private func continueArranging() { placement.continueArranging() }
     @objc func checkUpdates() {
         page = .updates
         showSettings()
         UpdateCenter.shared.check()
     }
+
     @objc func quit() { NSApp.terminate(nil) }
 }

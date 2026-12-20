@@ -11,6 +11,7 @@ import ModaAppCore
     let candidates: [Candidate]
     let screens: [Display]
     var shortcut: String?
+    var singleClickApply = false
     @Published private(set) var slot: Int
     @Published private(set) var cursor = 0
     @Published private(set) var selected: [Int: Snapshot] = [:]
@@ -91,7 +92,7 @@ import ModaAppCore
         resetCursor()
     }
 
-    func choose(_ index: Int) {
+    func choose(_ index: Int, applyImmediately: Bool = false) {
         guard !complete, choices.contains(index) else { return }
         let item = candidates[index]
         guard item.fits(zone) else {
@@ -103,6 +104,7 @@ import ModaAppCore
             identify?(Display.containing(item.snapshot.frame, in: screens) ?? zone.display)
         } else {
             assign(item.snapshot)
+            if applyImmediately { confirm?() }
         }
     }
 
