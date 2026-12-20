@@ -56,9 +56,9 @@ extension Array where Element == DesktopWindow {
         frame: CGRect,
         resolver: AXWindowIdentifier.Resolver? = AXWindowIdentifier.defaultResolver
     ) -> CGWindowID? {
-        if let exactID = AXWindowIdentifier.windowID(for: window.element, resolver: resolver),
-           contains(where: { $0.id == exactID && $0.pid == window.pid }) {
-            return exactID
+        if let exactID = AXWindowIdentifier.windowID(for: window.element, resolver: resolver) {
+            // Once a valid non-zero CGWindowID is returned, never fall back to frame matching across Spaces.
+            return contains(where: { $0.id == exactID && $0.pid == window.pid }) ? exactID : nil
         }
         return uniqueID(for: Snapshot(window: window, frame: frame))
     }
@@ -73,9 +73,10 @@ extension Array where Element == DesktopWindow {
             if let mapped = byID?[exactID], indices.contains(mapped), self[mapped].pid == window.pid {
                 return mapped
             }
-            if byID == nil, let found = firstIndex(where: { $0.id == exactID && $0.pid == window.pid }) {
-                return found
+            if byID == nil {
+                return firstIndex(where: { $0.id == exactID && $0.pid == window.pid })
             }
+            return nil
         }
         return firstIndex(where: { $0.matches(window, frame: frame) })
     }

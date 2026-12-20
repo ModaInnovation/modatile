@@ -117,7 +117,7 @@ struct TemplateEditor: View {
                             divider = handle.id
                             library.active.cuts[handle.id] = handle.cut.equalized(in: handle.length)
                         }
-                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("editor"))
+                        .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("editor"))
                             .onChanged { event in
                                 divider = handle.id
                                 guard hypot(event.translation.width, event.translation.height) > 1 else { return }

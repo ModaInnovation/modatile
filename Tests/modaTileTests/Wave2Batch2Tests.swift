@@ -181,6 +181,15 @@ struct Wave2Batch2Tests {
         #expect(AXWindowIdentifier.windowID(for: ref.element, resolver: failingResolver) == nil)
         #expect(desktop.resolveID(for: ref, frame: frame, resolver: failingResolver) == 101)
 
+        // Resolver returning a valid CGWindowID absent from visible list must NOT fall back to frame match.
+        let offSpaceResolver: AXWindowIdentifier.Resolver = { _, out in
+            out.pointee = 999
+            return .success
+        }
+        #expect(desktop.resolveID(for: ref, frame: frame, resolver: offSpaceResolver) == nil)
+        #expect(desktop.index(for: ref, frame: frame, byID: [101: 0, 202: 1], resolver: offSpaceResolver) == nil)
+        #expect(desktop.index(for: ref, frame: frame, byID: nil, resolver: offSpaceResolver) == nil)
+
         // Resolver returning a valid CGWindowID matches O(1) even if frame differs.
         let exactResolver: AXWindowIdentifier.Resolver = { _, out in
             out.pointee = 202
@@ -188,6 +197,99 @@ struct Wave2Batch2Tests {
         }
         #expect(desktop.resolveID(for: ref, frame: .zero, resolver: exactResolver) == 202)
         #expect(desktop.index(for: ref, frame: .zero, byID: [101: 0, 202: 1], resolver: exactResolver) == 1)
+    }
+
+    @Test func deletingLastDisplayGroupLeavesListEmptyWithoutResurrection() {
+        let group = DisplayGroup(name: "Office", screens: [primary])
+        var groups = [group]
+        let replacement = DisplayEditor.deleteGroup(id: group.id, from: &groups, screens: [primary])
+        #expect(groups.isEmpty)
+        #expect(replacement.name.isEmpty)
+        let saved = DisplayEditor.autoSave(
+            replacement,
+            into: &groups,
+            screens: [primary],
+            templates: [.development],
+            gap: 10,
+            separateSpaces: false
+        )
+        #expect(saved == false)
+        #expect(groups.isEmpty)
+    }
+
+    @Test @MainActor func mouseDownDuringApplyingDoesNotInterruptPlacement() {
+        let controller = PlacementController(templates: Templates())
+        controller.enterApplyingForTesting()
+        controller.handleMouseDown(at: CGPoint(x: 400, y: 880), top: 900)
+        guard case .applying = controller.sessionState else {
+            Issue.record("Expected mouseDown during .applying to keep sessionState == .applying")
+            return
+        }
+        controller.cancel()
+    }
+
+    @Test func canvasAreaContinuesToVerticalWhenHorizontalDoesNotOverlap() {
+        // Displays touch horizontally within the 2pt seam tolerance (maxX=1000 vs minX=998)
+        // with zero vertical workArea overlap, yet align vertically (maxY=0 vs minY=0) with X overlap [998, 1000].
+        // Previously `guard end > start else { return nil }` aborted before trying the vertical branch.
+        let lower = Display(
+            id: 21,
+            frame: CGRect(x: 0, y: 0, width: 1000, height: 800),
+            visible: CGRect(x: 0, y: 0, width: 1000, height: 800),
+            primaryTop: 800,
+            key: "diag-lower"
+        )
+        let upper = Display(
+            id: 22,
+            frame: CGRect(x: 998, y: 800, width: 1000, height: 800),
+            visible: CGRect(x: 998, y: 800, width: 1000, height: 800),
+            primaryTop: 800,
+            key: "diag-upper"
+        )
+        let canvas = DisplayGroup.canvasArea([lower, upper])
+        #expect(canvas == CGRect(x: 998, y: -800, width: 2, height: 1600))
+
+        // Verify stacked spanning zone sanitization avoids the lower display's 25pt menu bar band.
+        let bottom = Display(
+            id: 23,
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visible: CGRect(x: 0, y: 0, width: 1440, height: 875),
+            primaryTop: 900,
+            key: "stack-bottom"
+        )
+        let top = Display(
+            id: 24,
+            frame: CGRect(x: 0, y: 900, width: 1440, height: 900),
+            visible: CGRect(x: 0, y: 900, width: 1440, height: 875),
+            primaryTop: 900,
+            key: "stack-top"
+        )
+        let sanitized = DisplayGroup.sanitizeSpanZone(CGRect(x: 10, y: 10, width: 1420, height: 500), on: [bottom, top])
+        #expect(sanitized.minY == 25)
+        #expect(sanitized.maxY == 510)
+    }
+
+    @Test @MainActor func quickPickerUpFromFullHeightCustomZoneExitsInOnePress() throws {
+        let panel = QuickPickerPanel()
+        let board = Board(Template.development, on: primary, gap: 10)
+        panel.contentsFor = { _ in StripContents(boards: [board]) }
+        _ = panel.present(on: primary, near: CGPoint(x: 720, y: 450), gap: 10, suggestion: .left)
+
+        // Move down into custom template, then navigate to Zone 0 (full-height left zone).
+        _ = panel.handleKeyCode(125)
+        var attempts = 0
+        while panel.activeZone?.zone != 0 && attempts < 4 {
+            _ = panel.handleKeyCode(123)
+            attempts += 1
+        }
+        #expect(panel.activeZone == ZoneIndex(board: 0, zone: 0))
+
+        // A single Up press from full-height Zone 0 returns immediately to built-in tiles.
+        _ = panel.handleKeyCode(126)
+        #expect(panel.activeZone == nil)
+        #expect(panel.selectedTile == .left)
+
+        panel.dismiss()
     }
 
     @Test func appDragQuirksTableMatchesWeChatSidebarOnly() {

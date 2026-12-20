@@ -549,7 +549,13 @@ actor WindowService {
                 result.trackSource(in: screens)
                 completed.append(result)
                 writing = nil
-                guard entry.zone.frame.contains(result.after) else { throw WindowProblem.overlap }
+                let allowedArea: CGRect
+                if entry.zone.screens.count >= 2, let span = DisplayGroup.canvasArea(entry.zone.screens) {
+                    allowedArea = span.union(entry.zone.frame)
+                } else {
+                    allowedArea = entry.zone.frame
+                }
+                guard allowedArea.contains(result.after) else { throw WindowProblem.overlap }
             }
             for item in completed where item.before.window.element.frame != item.after { throw WindowProblem.changed }
             if let anchor { try await validate(anchor.current) }

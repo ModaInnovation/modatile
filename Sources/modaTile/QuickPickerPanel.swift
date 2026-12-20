@@ -495,7 +495,13 @@ final class QuickPickerPanel: FloatingPanel {
             guard let currentRect = paletteView.zoneFrame(for: current) else { return current }
             let candidates = zones.compactMap { index -> (ZoneIndex, CGRect)? in
                 guard index != current, let rect = paletteView.zoneFrame(for: index) else { return nil }
-                let matchesDirection = direction == .up ? rect.midY < currentRect.midY - 2 : rect.midY > currentRect.midY + 2
+                let overlapsHorizontally = rect.maxX > currentRect.minX + 1 && rect.minX < currentRect.maxX - 1
+                let matchesDirection: Bool
+                if direction == .up {
+                    matchesDirection = overlapsHorizontally && rect.maxY <= currentRect.minY + 2
+                } else {
+                    matchesDirection = overlapsHorizontally && rect.minY >= currentRect.maxY - 2
+                }
                 return matchesDirection ? (index, rect) : nil
             }
             let best = candidates.min { lhs, rhs in

@@ -236,9 +236,22 @@ final class PlacementController {
         token != sessionToken && lastCancellationWasDisplayChange
     }
 
-    // Internal test hooks for drag-threshold gating (no AX, no Timer until threshold >= 4pt).
+    // Internal test hooks for drag-threshold gating & state-machine checks.
     func recordDragAnchorForTesting(at point: CGPoint, top: CGFloat = 900) {
         cancel()
+        pendingMouseDown = PendingMouseDown(start: point, top: top)
+    }
+
+    func enterApplyingForTesting() {
+        _ = transition(to: .applying)
+    }
+
+    func handleMouseDown(at point: CGPoint, top: CGFloat) {
+        guard !isApplying else { return }
+        if pickerPanel.isVisible && pickerPanel.fillPicker == nil { cancel(); return }
+        cancel()
+        guard trigger != .off else { return }
+        // 仅记录起拖锚点；避免点击浏览器/IDE 标题栏就启动 60Hz Timer 或查询 AX。
         pendingMouseDown = PendingMouseDown(start: point, top: top)
     }
 
@@ -681,11 +694,8 @@ final class PlacementController {
     }
 
     private func mouseDown(_ event: NSEvent) {
-        if pickerPanel.isVisible && pickerPanel.fillPicker == nil { cancel(); return }
-        cancel()
-        guard trigger != .off, !isApplying, let top = NSScreen.screens.first?.frame.maxY else { return }
-        // 仅记录起拖锚点；避免点击浏览器/IDE 标题栏就启动 60Hz Timer 或查询 AX。
-        pendingMouseDown = PendingMouseDown(start: location(of: event), top: top)
+        guard !isApplying, let top = NSScreen.screens.first?.frame.maxY else { return }
+        handleMouseDown(at: location(of: event), top: top)
     }
 
     private func mouseDragged(_ event: NSEvent) {
@@ -693,14 +703,24 @@ final class PlacementController {
         let current = location(of: event)
         guard DragSession.shouldStartDragTracking(from: pending.start, to: current) else { return }
         pendingMouseDown = nil
+        let axCurrent = CGPoint(x: current.x, y: pending.top - current.y)
         let axStart = CGPoint(x: pending.start.x, y: pending.top - pending.start.y)
         let token = sessionToken
         Task { [self] in
-            guard let target = await windows.underPointer(axStart), token == sessionToken,
+            // 越过阈值后优先按当前指针坐标查窗，仅在未命中时回退至起拖锚点。
+            let resolved: (point: CGPoint, target: Snapshot)?
+            if let hit = await windows.underPointer(axCurrent) {
+                resolved = (axCurrent, hit)
+            } else if let fallback = await windows.underPointer(axStart) {
+                resolved = (axStart, fallback)
+            } else {
+                resolved = nil
+            }
+            guard let resolved, token == sessionToken,
                   NSEvent.pressedMouseButtons & 1 != 0 else { return }
-            let allowPointerDrag = await windows.pointerHitUnavailable(at: axStart)
+            let allowPointerDrag = await windows.pointerHitUnavailable(at: resolved.point)
             guard token == sessionToken, NSEvent.pressedMouseButtons & 1 != 0 else { return }
-            let drag = DragSession(start: axStart, original: target, allowPointerDrag: allowPointerDrag)
+            let drag = DragSession(start: resolved.point, original: resolved.target, allowPointerDrag: allowPointerDrag)
             sessionState = .dragging(drag)
             // 仅在位移超过拖拽阈值并确认起拖后才启动 60Hz 采样 Timer。
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
