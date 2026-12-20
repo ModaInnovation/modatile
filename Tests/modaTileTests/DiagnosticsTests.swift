@@ -173,4 +173,75 @@ struct DiagnosticsTests {
         #expect(!logs.contains("/Users/alice"))
         #expect(DiagnosticRedactor.detectSensitiveLeak(in: logs, home: home) == nil)
     }
+
+    @Test func contributorIsSafeToCallFromBackgroundThread() async {
+        let initial = TileDiagnosticSnapshot(
+            builtInPresetCount: LayoutPreset.allCases.count,
+            enabledPresetCount: 5,
+            customTemplateCount: 2,
+            displayGroupCount: 1,
+            shortcutBindingCount: 3,
+            failedShortcutCount: 0,
+            accessibilityAccess: .limited,
+            screenCaptureAccess: false,
+            screenCount: 2,
+            dragTrigger: .command,
+            fillMode: .icons,
+            windowGap: 8,
+            loginItemEnabled: true
+        )
+        let refreshed = TileDiagnosticSnapshot(
+            builtInPresetCount: LayoutPreset.allCases.count,
+            enabledPresetCount: 6,
+            customTemplateCount: 4,
+            displayGroupCount: 2,
+            shortcutBindingCount: 3,
+            failedShortcutCount: 1,
+            accessibilityAccess: .full,
+            screenCaptureAccess: true,
+            screenCount: 3,
+            dragTrigger: .automatic,
+            fillMode: .previews,
+            windowGap: 16,
+            loginItemEnabled: false
+        )
+
+        let store = TileDiagnosticSnapshotStore(initial: initial)
+        let contributor = TileDiagnosticContributor(store: store) {
+            refreshed
+        }
+
+        // 1. Background call must not trap and must return the lock-protected snapshot.
+        let backgroundSections: [DiagnosticSection] = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                #expect(!Thread.isMainThread)
+                continuation.resume(returning: contributor.diagnosticSections())
+            }
+        }
+        #expect(backgroundSections.count == 1)
+        let initialPairs = Dictionary(uniqueKeysWithValues: backgroundSections[0].items.map { ($0.key, $0.value) })
+        #expect(initialPairs["Accessibility access"] == "limited")
+        #expect(initialPairs["Custom templates"] == "2")
+        #expect(initialPairs["Displays"] == "2")
+
+        // 2. Main-thread call refreshes live state and updates the store for future background reads.
+        let mainSections: [DiagnosticSection] = await MainActor.run {
+            contributor.diagnosticSections()
+        }
+        let mainPairs = Dictionary(uniqueKeysWithValues: mainSections[0].items.map { ($0.key, $0.value) })
+        #expect(mainPairs["Accessibility access"] == "full")
+        #expect(mainPairs["Custom templates"] == "4")
+        #expect(mainPairs["Displays"] == "3")
+
+        let afterRefreshBackground: [DiagnosticSection] = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                #expect(!Thread.isMainThread)
+                continuation.resume(returning: contributor.diagnosticSections())
+            }
+        }
+        let afterPairs = Dictionary(uniqueKeysWithValues: afterRefreshBackground[0].items.map { ($0.key, $0.value) })
+        #expect(afterPairs["Accessibility access"] == "full")
+        #expect(afterPairs["Custom templates"] == "4")
+        #expect(afterPairs["Displays"] == "3")
+    }
 }

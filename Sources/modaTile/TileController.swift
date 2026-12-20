@@ -13,10 +13,9 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     let templates = Templates()
     let loginItem = LoginItemController()
     let diagnostics: DiagnosticCenter = .shared
-    lazy var diagnosticContributor = TileDiagnosticContributor { [weak self] in
-        MainActor.assumeIsolated {
-            self?.diagnosticSnapshot() ?? .empty
-        }
+    let diagnosticStore = TileDiagnosticSnapshotStore()
+    lazy var diagnosticContributor = TileDiagnosticContributor(store: diagnosticStore) { [weak self] in
+        self?.diagnosticSnapshot() ?? .empty
     }
     @Published private(set) var screens = Display.current()
     var editorArea: CGRect {
@@ -37,19 +36,27 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         didSet {
             UserDefaults.standard.set(fillMode.rawValue, forKey: "fillMode")
             placement.fillMode = fillMode
+            syncDiagnosticSnapshot()
         }
     }
     @Published var trigger = Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .automatic {
         didSet {
             UserDefaults.standard.set(trigger.rawValue, forKey: "trigger")
             placement.trigger = trigger
+            syncDiagnosticSnapshot()
         }
     }
     @Published var gap = min(32, max(0, UserDefaults.standard.object(forKey: "gap") as? Int ?? 10)) {
         didSet {
             UserDefaults.standard.set(gap, forKey: "gap")
             placement.gap = CGFloat(gap)
+            syncDiagnosticSnapshot()
         }
+    }
+
+    override init() {
+        super.init()
+        syncDiagnosticSnapshot()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -62,6 +69,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         shortcuts.onFailure = { [diagnostics] action, combo, reason in
             TileDiagnostics.recordHotKeyFailure(center: diagnostics, action: action, combo: combo, reason: reason)
         }
+        syncDiagnosticSnapshot()
         diagnostics.info(category: "app", event: "launched")
 
         placement.fillMode = fillMode
@@ -126,6 +134,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
                 if index > 0 { try? await Task.sleep(for: delay) }
                 guard !Task.isCancelled, let self else { return }
                 self.screens = Display.current()
+                self.syncDiagnosticSnapshot()
             }
             self?.displayRefreshTask = nil
         }
@@ -186,10 +195,15 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         )
     }
 
+    func syncDiagnosticSnapshot() {
+        diagnosticStore.update(diagnosticSnapshot())
+    }
+
     func refresh() {
         _ = ModaLocale.shared.refresh()
         refreshAccess()
         loginItem.refresh()
+        syncDiagnosticSnapshot()
         message = ""
     }
 
@@ -197,6 +211,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         access = AccessibilityAccess.current()
         screenCaptureAccess = ScreenCaptureAccess.preflight()
         if accessTarget?.isTerminated == true || access.permits(accessTarget?.bundleIdentifier) { accessTarget = nil }
+        syncDiagnosticSnapshot()
     }
 
     func requestAccess() {

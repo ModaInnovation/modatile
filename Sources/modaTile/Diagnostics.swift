@@ -2,6 +2,7 @@ import Foundation
 import ModaDiagnostics
 import ModaHotKey
 import ModaPermissions
+import os
 
 struct TileDiagnosticSnapshot: Equatable, Sendable {
     let builtInPresetCount: Int
@@ -35,19 +36,48 @@ struct TileDiagnosticSnapshot: Equatable, Sendable {
     )
 }
 
-struct TileDiagnosticContributor: DiagnosticContributor {
-    private let snapshotProvider: () -> TileDiagnosticSnapshot
+final class TileDiagnosticSnapshotStore: @unchecked Sendable {
+    private let lock: OSAllocatedUnfairLock<TileDiagnosticSnapshot>
 
-    init(snapshot: TileDiagnosticSnapshot) {
-        self.snapshotProvider = { snapshot }
+    init(initial: TileDiagnosticSnapshot = .empty) {
+        self.lock = OSAllocatedUnfairLock(initialState: initial)
     }
 
-    init(snapshotProvider: @escaping () -> TileDiagnosticSnapshot) {
-        self.snapshotProvider = snapshotProvider
+    func update(_ snapshot: TileDiagnosticSnapshot) {
+        lock.withLock { $0 = snapshot }
+    }
+
+    func current() -> TileDiagnosticSnapshot {
+        lock.withLock { $0 }
+    }
+}
+
+struct TileDiagnosticContributor: DiagnosticContributor, @unchecked Sendable {
+    private let store: TileDiagnosticSnapshotStore
+    private let mainThreadRefresh: (@MainActor () -> TileDiagnosticSnapshot)?
+
+    init(snapshot: TileDiagnosticSnapshot) {
+        self.store = TileDiagnosticSnapshotStore(initial: snapshot)
+        self.mainThreadRefresh = nil
+    }
+
+    init(
+        store: TileDiagnosticSnapshotStore,
+        mainThreadRefresh: (@MainActor () -> TileDiagnosticSnapshot)? = nil
+    ) {
+        self.store = store
+        self.mainThreadRefresh = mainThreadRefresh
     }
 
     func diagnosticSections() -> [DiagnosticSection] {
-        let snapshot = snapshotProvider()
+        let snapshot: TileDiagnosticSnapshot
+        if Thread.isMainThread, let mainThreadRefresh {
+            let live = MainActor.assumeIsolated { mainThreadRefresh() }
+            store.update(live)
+            snapshot = live
+        } else {
+            snapshot = store.current()
+        }
         return [
             DiagnosticSection(
                 id: "modatile-status",
