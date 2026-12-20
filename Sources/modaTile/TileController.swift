@@ -1,6 +1,7 @@
 import AppKit
 import ModaAppCore
 import ModaDesign
+import ModaDiagnostics
 import ModaHotKey
 import ModaPermissions
 import ModaUpdate
@@ -11,6 +12,12 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     let shortcuts = Shortcuts.makeModaTile()
     let templates = Templates()
     let loginItem = LoginItemController()
+    let diagnostics: DiagnosticCenter = .shared
+    lazy var diagnosticContributor = TileDiagnosticContributor { [weak self] in
+        MainActor.assumeIsolated {
+            self?.diagnosticSnapshot() ?? .empty
+        }
+    }
     @Published private(set) var screens = Display.current()
     var editorArea: CGRect {
         settings?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -47,7 +54,15 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let launch = AppLaunch.current()
-        guard launch.claimInstance() else { exit(0) }
+        guard launch.claimInstance(onReopenFailure: { [diagnostics] error in
+            TileDiagnostics.recordReopenFailure(center: diagnostics, error: error)
+        }) else { exit(0) }
+
+        UpdateCenter.shared.onEvent = diagnostics.updateEventHandler()
+        shortcuts.onFailure = { [diagnostics] action, combo, reason in
+            TileDiagnostics.recordHotKeyFailure(center: diagnostics, action: action, combo: combo, reason: reason)
+        }
+        diagnostics.info(category: "app", event: "launched")
 
         placement.fillMode = fillMode
         placement.trigger = trigger
@@ -150,6 +165,25 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         placement.refreshLanguage()
         shortcuts.message = ""
         message = ""
+    }
+
+    func diagnosticSnapshot() -> TileDiagnosticSnapshot {
+        let enabledPresets = templates.stripSelection?.presets.count ?? LayoutPreset.allCases.count
+        return TileDiagnosticSnapshot(
+            builtInPresetCount: LayoutPreset.allCases.count,
+            enabledPresetCount: enabledPresets,
+            customTemplateCount: templates.saved.count,
+            displayGroupCount: templates.groups.count,
+            shortcutBindingCount: shortcuts.bindings.count,
+            failedShortcutCount: shortcuts.failed.count,
+            accessibilityAccess: access,
+            screenCaptureAccess: screenCaptureAccess,
+            screenCount: screens.count,
+            dragTrigger: trigger,
+            fillMode: fillMode,
+            windowGap: gap,
+            loginItemEnabled: loginItem.isEnabled
+        )
     }
 
     func refresh() {

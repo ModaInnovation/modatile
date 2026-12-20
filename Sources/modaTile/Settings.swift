@@ -1,6 +1,7 @@
 import AppKit
 import ModaAppCore
 import ModaDesign
+import ModaDiagnostics
 import ModaHotKey
 import ModaPermissions
 import ModaUpdate
@@ -93,7 +94,11 @@ struct SettingsView: View {
             case .shortcuts:
                 ShortcutPreferences(keys: app.shortcuts)
             case .general:
-                GeneralPreferences(loginItem: app.loginItem)
+                GeneralPreferences(
+                    loginItem: app.loginItem,
+                    diagnostics: app.diagnostics,
+                    contributor: app.diagnosticContributor
+                )
             case .updates:
                 ModaUpdateView(
                     productSuffix: "Tile",
@@ -256,6 +261,8 @@ private struct ShortcutPreferences: View {
 
 private struct GeneralPreferences: View {
     @ObservedObject var loginItem: LoginItemController
+    let diagnostics: DiagnosticCenter
+    let contributor: TileDiagnosticContributor
     @Bindable private var appLocale = ModaLocale.shared
 
     var body: some View {
@@ -305,6 +312,14 @@ private struct GeneralPreferences: View {
                 .fixedSize()
             }
         }
+
+        ModaDiagnosticsSection(
+            config: TileDiagnostics.feedbackConfig,
+            center: diagnostics,
+            locale: appLocale,
+            extraSectionsProvider: { contributor.diagnosticSections() },
+            extraAttachmentsProvider: { contributor.diagnosticAttachments() }
+        )
         .onAppear { loginItem.refresh() }
     }
 }
