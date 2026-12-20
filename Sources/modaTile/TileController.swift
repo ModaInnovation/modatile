@@ -31,6 +31,8 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     private lazy var placement = PlacementController(templates: templates)
     private var status: NSStatusItem?
     private var popover: NSPopover?
+    private var afterPopoverClose: (() -> Void)?
+    private var lastExternalApp: NSRunningApplication?
     private var settings: ModaSettingsWindow?
     private var onboardingWindow: NSWindow?
     private var displayRefreshTask: Task<Void, Never>?
@@ -171,6 +173,10 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         workspace.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.screensDidWakeNotification, object: nil)
         workspace.addObserver(self, selector: #selector(screensSleeping), name: NSWorkspace.screensDidSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(externalAppActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
+            lastExternalApp = front
+        }
 
         // Never pop Settings/Onboarding solely because loginItem is disabled.
         let completedOnboarding = UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
@@ -179,12 +185,29 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         }
     }
 
+    @objc private func externalAppActivated(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.processIdentifier != getpid(),
+              !app.isTerminated else { return }
+        lastExternalApp = app
+    }
+
+    private func resolvedTargetApp() -> NSRunningApplication? {
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid(), !front.isTerminated {
+            return front
+        }
+        if let cached = lastExternalApp, cached.processIdentifier != getpid(), !cached.isTerminated {
+            return cached
+        }
+        return nil
+    }
+
     @objc private func togglePopover(_ sender: NSStatusBarButton) {
         if let popover, popover.isShown {
             popover.performClose(sender)
             return
         }
-        let targetApp = NSWorkspace.shared.frontmostApplication
+        let targetApp = resolvedTargetApp()
         let panel = popover ?? {
             let next = NSPopover()
             next.behavior = .transient
@@ -193,13 +216,25 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             self.popover = next
             return next
         }()
-        let view = MenuBarPopoverView(app: self, targetApp: targetApp) { [weak panel] in
+        let view = MenuBarPopoverView(app: self, targetApp: targetApp) { [weak self, weak panel] completion in
+            self?.afterPopoverClose = completion
             panel?.performClose(nil)
+            // Fallback in case popover was already closed without triggering delegate.
+            if panel?.isShown != true, let pending = self?.afterPopoverClose {
+                self?.afterPopoverClose = nil
+                pending()
+            }
         }
         let host = NSHostingController(rootView: view)
         panel.contentViewController = host
         panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         panel.contentViewController?.view.window?.makeKey()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard let pending = afterPopoverClose else { return }
+        afterPopoverClose = nil
+        pending()
     }
 
     func activeShortcutDisplay(_ action: Action) -> String? {
@@ -282,6 +317,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         placement.stop()
         shortcuts.stop()
         NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -384,6 +420,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
                 },
                 onWillClose: { [weak self] in
                     self?.shortcuts.cancelRecording()
+                    self?.permissionMonitor.stopPolling()
                 }
             ) {
                 SettingsView(app: self).appLocale().modaAppearance()

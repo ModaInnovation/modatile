@@ -8,7 +8,7 @@ struct MenuBarPopoverView: View {
     @ObservedObject var app: TileController
     @ObservedObject private var updates = UpdateCenter.shared
     let targetApp: NSRunningApplication?
-    let onClose: () -> Void
+    let onClose: ((() -> Void)?) -> Void
 
     @ViewState private var groupExpanded = false
     @ViewState private var groupRows: [GroupMemberStatus] = []
@@ -16,6 +16,11 @@ struct MenuBarPopoverView: View {
 
     private let row1: [Tile] = [.left, .right, .top, .bottom, .wideLeft, .narrowRight]
     private let row2: [Tile] = [.topLeft, .topRight, .bottomLeft, .bottomRight, .center, .fill]
+
+    private var externalTarget: NSRunningApplication? {
+        guard let targetApp, targetApp.processIdentifier != getpid(), !targetApp.isTerminated else { return nil }
+        return targetApp
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -28,7 +33,7 @@ struct MenuBarPopoverView: View {
                     .accessibilityHidden(true)
                 BrandName("Tile", size: 15)
                 Spacer(minLength: 4)
-                if let name = targetApp?.localizedName, targetApp?.processIdentifier != getpid() {
+                if let name = externalTarget?.localizedName {
                     Text(verbatim: name)
                         .font(.system(size: 11.5))
                         .foregroundStyle(ModaTheme.quiet)
@@ -59,10 +64,13 @@ struct MenuBarPopoverView: View {
                     title: Action.layout.title,
                     symbol: Action.layout.symbol,
                     shortcut: app.activeShortcutDisplay(.layout),
-                    enabled: true
+                    enabled: externalTarget != nil
                 ) {
-                    onClose()
-                    app.chooseLayout(for: targetApp)
+                    let target = externalTarget
+                    onClose {
+                        target?.activate()
+                        app.chooseLayout(for: target)
+                    }
                 }
 
                 if app.canContinueArranging {
@@ -72,8 +80,9 @@ struct MenuBarPopoverView: View {
                         shortcut: nil,
                         enabled: true
                     ) {
-                        onClose()
-                        app.continueArranging()
+                        onClose {
+                            app.continueArranging()
+                        }
                     }
                 }
 
@@ -83,8 +92,9 @@ struct MenuBarPopoverView: View {
                     shortcut: app.activeShortcutDisplay(.recall),
                     enabled: app.canRecallGroup
                 ) {
-                    onClose()
-                    app.recallGroup()
+                    onClose {
+                        app.recallGroup()
+                    }
                 }
 
                 if app.canRecallGroup {
@@ -126,8 +136,9 @@ struct MenuBarPopoverView: View {
                             } else {
                                 ForEach(Array(groupRows.enumerated()), id: \.offset) { index, row in
                                     Button {
-                                        onClose()
-                                        app.recallMember(row.window)
+                                        onClose {
+                                            app.recallMember(row.window)
+                                        }
                                     } label: {
                                         HStack(spacing: 6) {
                                             Image(systemName: index == 0 ? "checkmark" : "macwindow")
@@ -164,10 +175,13 @@ struct MenuBarPopoverView: View {
                         title: tr("设为主窗", "Set as main window"),
                         symbol: "macwindow",
                         shortcut: nil,
-                        enabled: targetApp != nil
+                        enabled: externalTarget != nil
                     ) {
-                        onClose()
-                        app.selectMain(from: targetApp)
+                        let target = externalTarget
+                        onClose {
+                            target?.activate()
+                            app.selectMain(from: target)
+                        }
                     }
                 }
 
@@ -177,18 +191,22 @@ struct MenuBarPopoverView: View {
                     shortcut: app.activeShortcutDisplay(.undo),
                     enabled: app.canUndoPlacement
                 ) {
-                    onClose()
-                    app.undoLayout()
+                    onClose {
+                        app.undoLayout()
+                    }
                 }
 
                 actionRow(
                     title: Action.restore.title,
                     symbol: Action.restore.symbol,
                     shortcut: app.activeShortcutDisplay(.restore),
-                    enabled: targetApp != nil
+                    enabled: externalTarget != nil
                 ) {
-                    onClose()
-                    app.restoreOriginal(for: targetApp)
+                    let target = externalTarget
+                    onClose {
+                        target?.activate()
+                        app.restoreOriginal(for: target)
+                    }
                 }
 
                 if !app.templates.saved.isEmpty || !app.templates.groups.isEmpty {
@@ -198,9 +216,10 @@ struct MenuBarPopoverView: View {
                         shortcut: nil,
                         enabled: true
                     ) {
-                        onClose()
-                        app.page = .custom
-                        app.showSettings()
+                        onClose {
+                            app.page = .custom
+                            app.showSettings()
+                        }
                     }
                 }
             }
@@ -210,21 +229,24 @@ struct MenuBarPopoverView: View {
             // Footer
             HStack(spacing: 4) {
                 footerButton(tr("设置…", "Settings…"), symbol: "gearshape") {
-                    onClose()
-                    app.showSettings()
+                    onClose {
+                        app.showSettings()
+                    }
                 }
                 footerButton(
                     updates.availableVersion.map { tr("更新 \($0)", "Update \($0)") } ?? tr("更新", "Updates"),
                     symbol: updates.availableVersion != nil ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath",
                     badge: updates.availableVersion != nil
                 ) {
-                    onClose()
-                    app.checkUpdates()
+                    onClose {
+                        app.checkUpdates()
+                    }
                 }
                 Spacer(minLength: 4)
                 footerButton(tr("退出", "Quit"), symbol: "power") {
-                    onClose()
-                    app.quit()
+                    onClose {
+                        app.quit()
+                    }
                 }
             }
         }
@@ -250,9 +272,12 @@ struct MenuBarPopoverView: View {
     private func tileButton(_ tile: Tile) -> some View {
         let shortcut = shortcutFor(tile)
         let tip = shortcut.map { "\(tile.name) (\($0))" } ?? tile.name
+        let target = externalTarget
         return Button {
-            onClose()
-            app.applyQuickTile(tile, for: targetApp)
+            onClose {
+                target?.activate()
+                app.applyQuickTile(tile, for: target)
+            }
         } label: {
             TileMiniGlyph(tile: tile)
                 .frame(maxWidth: .infinity)
@@ -262,6 +287,7 @@ struct MenuBarPopoverView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(TileGridButtonStyle())
+        .disabled(target == nil)
         .help(tip)
         .accessibilityLabel(tip)
     }

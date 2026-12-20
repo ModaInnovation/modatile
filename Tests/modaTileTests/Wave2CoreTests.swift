@@ -159,4 +159,150 @@ struct Wave2CoreTests {
         defaults.set(true, forKey: "EnableTilingByEdgeDrag")
         #expect(NativeTilingDetector.isEdgeDragTilingEnabled(defaults: defaults) == true)
     }
+
+    @Test func sideBySideAndStackedDisplaySeamsSuppressEdgeAndCornerSnap() {
+        // Side-by-side: primary [0..1440, 0..900] | right [1440..2880, 0..900]
+        let right = Display(
+            id: 3,
+            frame: CGRect(x: 1440, y: 0, width: 1440, height: 900),
+            visible: CGRect(x: 1440, y: 0, width: 1440, height: 875),
+            primaryTop: 900,
+            key: "right"
+        )
+        let sideBySide = [primary, right]
+
+        // Shared internal seam (primary right edge & right left edge) + seam corners suppressed
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 1435, y: 400), in: primary, screens: sideBySide) == nil)
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 1420, y: 860), in: primary, screens: sideBySide) == nil)
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 1420, y: 20), in: primary, screens: sideBySide) == nil)
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 1445, y: 400), in: right, screens: sideBySide) == nil)
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 1460, y: 860), in: right, screens: sideBySide) == nil)
+
+        // Outer edges & corners remain active
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 5, y: 400), in: primary, screens: sideBySide) == .tile(.left))
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 20, y: 860), in: primary, screens: sideBySide) == .tile(.topLeft))
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 2875, y: 400), in: right, screens: sideBySide) == .tile(.right))
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 2860, y: 860), in: right, screens: sideBySide) == .tile(.topRight))
+
+        // Stacked: primary [0..1440, 0..900] with upper [0..1440, 900..1800]
+        let upper = Display(
+            id: 4,
+            frame: CGRect(x: 0, y: 900, width: 1440, height: 900),
+            visible: CGRect(x: 0, y: 900, width: 1440, height: 875),
+            primaryTop: 1800,
+            key: "upper"
+        )
+        let stacked = [primary, upper]
+
+        // Shared top seam suppresses stripDock, fill, and top corners on primary
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 720, y: 865), in: primary, screens: stacked) == nil)
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 200, y: 865), in: primary, screens: stacked) == nil)
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 20, y: 860), in: primary, screens: stacked) == nil)
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 1420, y: 860), in: primary, screens: stacked) == nil)
+        // Bottom corners of upper touching primary top seam are suppressed
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 20, y: 915), in: upper, screens: stacked) == nil)
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 1420, y: 915), in: upper, screens: stacked) == nil)
+        // Top edge of upper remains active
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 720, y: 1760), in: upper, screens: stacked) == .stripDock)
+    }
+
+    @Test func dragTransitionSyncsDisplayAndClearsStaleEdgeTile() {
+        let snapshot = Snapshot(window: WindowRef(element: AXUIElementCreateApplication(1)), frame: CGRect(x: 100, y: 100, width: 600, height: 400), desktopID: 1)
+        let drag = PlacementController.Drag(start: CGPoint(x: 150, y: 110), original: snapshot, allowPointerDrag: false)
+        drag.engaged = true
+        drag.display = primary
+        drag.edgeTile = .right
+        drag.stripRequestedByHotZone = true
+
+        #expect(drag.transition(to: primary) == false)
+        #expect(drag.edgeTile == .right)
+
+        #expect(drag.transition(to: external) == true)
+        #expect(drag.display == external)
+        #expect(drag.edgeTile == nil)
+        #expect(drag.stripRequestedByHotZone == false)
+    }
+
+    @Test func undoOnceKeepsOriginalFrameWhileWindowRemainsInStack() {
+        var history = PlacementHistory()
+        let free = CGRect(x: 100, y: 100, width: 640, height: 480)
+        let left = CGRect(x: 0, y: 0, width: 720, height: 875)
+        let wide = CGRect(x: 0, y: 0, width: 960, height: 875)
+
+        history.record([placement(id: 7, before: free, after: left, tile: .left)], as: .placement)
+        history.record([placement(id: 7, before: left, after: wide, tile: .wideLeft)], as: .placement)
+        #expect(history.originalFrame(for: "cg:7") == free)
+
+        // Pop top entry: window 7 is still referenced by the bottom entry, so originalFrame must remain.
+        history.finishUndo()
+        #expect(history.undoStack.count == 1)
+        #expect(history.originalFrame(for: "cg:7") == free)
+
+        // Pop final entry referencing window 7: now originalFrame can be cleared.
+        history.finishUndo()
+        #expect(history.undoStack.isEmpty)
+        #expect(history.originalFrame(for: "cg:7") == nil)
+    }
+
+    @Test @MainActor func previewOverlaySkipsDuplicateAnimationsAndResetsOnOrderOut() {
+        let panel = PreviewOverlayPanel()
+        let rect = CGRect(x: 100, y: 100, width: 500, height: 400)
+        let other = CGRect(x: 200, y: 100, width: 500, height: 400)
+
+        panel.move(to: rect, animated: true)
+        #expect(panel.targetFrame == rect)
+        #expect(panel.animationCount == 0)
+
+        // Repeated calls with same target (within 0.5pt) must not restart animations.
+        panel.move(to: rect, animated: true)
+        panel.move(to: rect.offsetBy(dx: 0.2, dy: -0.2), animated: true)
+        #expect(panel.animationCount == 0)
+
+        // Moving to a different rect triggers animation once (when Reduce Motion is off).
+        panel.move(to: other, animated: true)
+        let countAfterMove = panel.animationCount
+        panel.move(to: other, animated: true)
+        #expect(panel.animationCount == countAfterMove)
+
+        // orderOut resets targetFrame.
+        panel.orderOut(nil)
+        #expect(panel.targetFrame == nil)
+    }
+
+    @Test func windowServiceSerializeRunsStrictlyFIFOAndDoesNotInterleave() async {
+        let service = WindowService()
+        final class Log: @unchecked Sendable {
+            private let lock = NSLock()
+            var events: [String] = []
+            func append(_ event: String) {
+                lock.lock()
+                events.append(event)
+                lock.unlock()
+            }
+        }
+        let log = Log()
+        await withTaskGroup(of: Void.self) { group in
+            for id in 1...3 {
+                group.addTask {
+                    await service.serialize {
+                        log.append("start-\(id)")
+                        try? await Task.sleep(for: .milliseconds(15))
+                        log.append("end-\(id)")
+                    }
+                }
+            }
+        }
+        #expect(log.events.count == 6)
+        // Verify strict non-interleaving: every start-X is immediately followed by end-X.
+        for index in stride(from: 0, to: log.events.count, by: 2) {
+            let start = log.events[index]
+            let end = log.events[index + 1]
+            #expect(start.hasPrefix("start-"))
+            #expect(end == start.replacingOccurrences(of: "start-", with: "end-"))
+        }
+    }
+
+    @Test func displaySwitchShortcutsUseDistinctSymbols() {
+        #expect(Action.previousDisplay.symbol != Action.nextDisplay.symbol)
+    }
 }

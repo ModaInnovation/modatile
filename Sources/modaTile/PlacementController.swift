@@ -29,7 +29,7 @@ enum Trigger: String, CaseIterable {
 
 @MainActor
 final class PlacementController {
-    private final class Drag {
+    final class Drag {
         let start: CGPoint
         let original: Snapshot
         let allowPointerDrag: Bool
@@ -40,11 +40,24 @@ final class PlacementController {
         var startedUnderPanel = false
         var edgeTile: Tile?
         var stripRequestedByHotZone = false
+        var cachedStripScreen: Display?
+        var cachedStripGap: CGFloat?
+        var cachedStripWidth: CGFloat = 588
+        var cachedHasStripContents = false
 
         init(start: CGPoint, original: Snapshot, allowPointerDrag: Bool) {
             self.start = start
             self.original = original
             self.allowPointerDrag = allowPointerDrag
+        }
+
+        @discardableResult
+        func transition(to screen: Display) -> Bool {
+            guard display != screen else { return false }
+            display = screen
+            edgeTile = nil
+            stripRequestedByHotZone = false
+            return true
         }
     }
 
@@ -64,6 +77,7 @@ final class PlacementController {
     private var applying = false
     private var history = PlacementHistory()
     private var cycleState = TileCycleState()
+    private var pendingDirectActions: [(action: Action, app: NSRunningApplication)] = []
     private var last: Placement? { history.last }
     var needsAccess: ((NSRunningApplication?) -> Void)?
     var layoutShortcut: (() -> String?)?
@@ -138,13 +152,14 @@ final class PlacementController {
         cancel(forDisplayChange: false)
     }
 
-    private func cancel(forDisplayChange: Bool) {
+    private func cancel(forDisplayChange: Bool, clearQueue: Bool = true) {
         lookup?.cancel()
         lookup = nil
         generation += 1
         lastCancellationWasDisplayChange = forDisplayChange
         keyboardTarget = nil
         drag = nil
+        if clearQueue { pendingDirectActions.removeAll() }
         timer?.invalidate()
         timer = nil
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
@@ -157,9 +172,24 @@ final class PlacementController {
     }
 
     func performDirect(_ action: Action, for app: NSRunningApplication?) {
-        guard !applying else { return }
-        cancel()
         guard let app, app.processIdentifier != getpid() else { report(WindowProblem.unavailable); return }
+        if applying {
+            if pendingDirectActions.count < 6 {
+                pendingDirectActions.append((action, app))
+            }
+            return
+        }
+        runDirect(action, for: app)
+    }
+
+    private func drainPendingDirectActions() {
+        guard !applying, !pendingDirectActions.isEmpty else { return }
+        let next = pendingDirectActions.removeFirst()
+        runDirect(next.action, for: next.app)
+    }
+
+    private func runDirect(_ action: Action, for app: NSRunningApplication) {
+        cancel(forDisplayChange: false, clearQueue: false)
         if action == .restore {
             restoreOriginal(for: app)
             return
@@ -171,7 +201,10 @@ final class PlacementController {
         let current = generation
         applying = true
         Task { [self] in
-            defer { applying = false }
+            defer {
+                applying = false
+                drainPendingDirectActions()
+            }
             do {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
                 let screens = Display.current()
@@ -225,7 +258,10 @@ final class PlacementController {
         let current = generation
         applying = true
         Task { [self] in
-            defer { applying = false }
+            defer {
+                applying = false
+                drainPendingDirectActions()
+            }
             do {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
                 let screens = Display.current()
@@ -250,7 +286,10 @@ final class PlacementController {
         let current = generation
         applying = true
         Task { [self] in
-            defer { applying = false }
+            defer {
+                applying = false
+                drainPendingDirectActions()
+            }
             do {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
                 let screens = Display.current()
@@ -273,12 +312,15 @@ final class PlacementController {
 
     func restoreOriginal(for app: NSRunningApplication?) {
         guard !applying else { return }
-        cancel()
+        cancel(forDisplayChange: false, clearQueue: false)
         guard let app, app.processIdentifier != getpid() else { report(WindowProblem.unavailable); return }
         let current = generation
         applying = true
         Task { [self] in
-            defer { applying = false }
+            defer {
+                applying = false
+                drainPendingDirectActions()
+            }
             do {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
                 guard current == generation else { return }
@@ -624,50 +666,87 @@ final class PlacementController {
         let screens = Display.current()
         guard let screen = screens.first(where: { $0.frame.contains(point) }) else { return }
         let useLegacyImmediateStrip = alwaysShowStripOnDrag || trigger != .automatic
-        if drag.engaged && drag.display == screen {
-            if panel.isVisible {
-                if drag.startedUnderPanel && panel.frame.contains(point) { return }
-                drag.startedUnderPanel = false
-                if !useLegacyImmediateStrip && !panel.frame.contains(point) && point.y < panel.frame.minY - 48 {
+        if drag.engaged {
+            // 跨屏时同步更新 drag.display 并清理上一屏残留的 Dock/Edge 预览。
+            if drag.transition(to: screen) {
+                panel.hideEdgePreview()
+                if panel.isVisible && panel.screenInfo != screen {
                     panel.dismiss()
-                    drag.stripRequestedByHotZone = false
-                    drag.edgeTile = nil
-                } else {
-                    panel.track(point)
-                    return
                 }
             }
-        }
-        if !useLegacyImmediateStrip && drag.engaged {
-            let contents = templates.strip(on: screen, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
-            let stripWidth = contents.geometry(style: .drag, maxWidth: screen.visible.width - 12, portrait: screen.visible.height > screen.visible.width).width
-            if let hit = EdgeSnapDetector.zone(for: point, in: screen, stripWidth: stripWidth, hasStripContents: contents.count > 0) {
-                switch hit {
-                case .stripDock:
-                    drag.edgeTile = nil
-                    drag.stripRequestedByHotZone = true
-                    if !panel.isVisible || panel.screenInfo != screen {
-                        let suggestion = last.flatMap { $0.tile.pair }
-                        _ = panel.present(on: screen, near: point, dragging: true, gap: gap, suggestion: suggestion)
-                        drag.startedUnderPanel = false
+            if !useLegacyImmediateStrip {
+                if drag.cachedStripScreen != screen || drag.cachedStripGap != gap {
+                    let contents = templates.strip(on: screen, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
+                    let width = contents.geometry(style: .drag, maxWidth: screen.visible.width - 12, portrait: screen.visible.height > screen.visible.width).width
+                    drag.cachedStripScreen = screen
+                    drag.cachedStripGap = gap
+                    drag.cachedStripWidth = width
+                    drag.cachedHasStripContents = contents.count > 0
+                }
+                let hit = EdgeSnapDetector.zone(
+                    for: point,
+                    in: screen,
+                    screens: screens,
+                    stripWidth: drag.cachedStripWidth,
+                    hasStripContents: drag.cachedHasStripContents
+                )
+                if panel.isVisible {
+                    if drag.startedUnderPanel && panel.frame.contains(point) { return }
+                    drag.startedUnderPanel = false
+                    if panel.frame.contains(point) {
+                        panel.track(point)
+                        return
                     }
-                    panel.track(point)
-                case .tile(let tile):
-                    if edgeSnapEnabled {
-                        if panel.isVisible { panel.dismiss() }
+                    // Dock 展开后横向拖向顶角/翼区时主动收起 Dock 并切入 Edge Snap 预览。
+                    if case .tile(let tile) = hit, edgeSnapEnabled {
+                        panel.dismiss()
                         drag.stripRequestedByHotZone = false
                         drag.edgeTile = tile
                         panel.showEdgePreview(tile, on: screen, gap: gap)
-                    } else {
+                        return
+                    }
+                    if point.y < panel.frame.minY - 48 {
+                        panel.dismiss()
+                        drag.stripRequestedByHotZone = false
                         drag.edgeTile = nil
-                        panel.hideEdgePreview()
+                    } else {
+                        panel.track(point)
+                        return
                     }
                 }
-            } else {
-                drag.edgeTile = nil
-                panel.hideEdgePreview()
+                if let hit {
+                    switch hit {
+                    case .stripDock:
+                        drag.edgeTile = nil
+                        drag.stripRequestedByHotZone = true
+                        if !panel.isVisible || panel.screenInfo != screen {
+                            let suggestion = last.flatMap { $0.tile.pair }
+                            _ = panel.present(on: screen, near: point, dragging: true, gap: gap, suggestion: suggestion)
+                            drag.startedUnderPanel = false
+                        }
+                        panel.track(point)
+                    case .tile(let tile):
+                        if edgeSnapEnabled {
+                            if panel.isVisible { panel.dismiss() }
+                            drag.stripRequestedByHotZone = false
+                            drag.edgeTile = tile
+                            panel.showEdgePreview(tile, on: screen, gap: gap)
+                        } else {
+                            drag.edgeTile = nil
+                            panel.hideEdgePreview()
+                        }
+                    }
+                } else {
+                    drag.edgeTile = nil
+                    panel.hideEdgePreview()
+                }
+                return
+            } else if panel.isVisible && panel.screenInfo == screen {
+                if drag.startedUnderPanel && panel.frame.contains(point) { return }
+                drag.startedUnderPanel = false
+                panel.track(point)
+                return
             }
-            return
         }
         if panel.screenInfo != screen { panel.dismiss() }
         let pointer = CGPoint(x: point.x, y: screen.primaryTop - point.y)
@@ -866,7 +945,10 @@ final class PlacementController {
         let screens = Display.current()
         applying = true
         Task { [self] in
-            defer { applying = false }
+            defer {
+                applying = false
+                drainPendingDirectActions()
+            }
             let failures = await windows.undo(history.undo, screens: screens)
             history.finishUndo(failures: failures)
             if !failures.isEmpty {
@@ -885,8 +967,13 @@ final class PlacementController {
         cancel()
         guard canRecall else { report(WindowProblem.noGroup); return }
         let current = generation
+        applying = true
         lookup = Task { [self] in
-            defer { if current == generation { lookup = nil } }
+            defer {
+                applying = false
+                if current == generation { lookup = nil }
+                drainPendingDirectActions()
+            }
             do {
                 var proposed = history
                 var selection = member
@@ -910,6 +997,7 @@ final class PlacementController {
     }
 
     private func restore(_ target: Snapshot) {
+        guard !applying else { return }
         let current = generation
         applying = true
         Task { [self] in

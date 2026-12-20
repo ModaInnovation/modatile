@@ -133,6 +133,8 @@ final class PreviewOverlayView: NSView {
 @MainActor
 final class PreviewOverlayPanel: FloatingPanel {
     private let overlayView = PreviewOverlayView()
+    private(set) var targetFrame: CGRect?
+    private(set) var animationCount = 0
 
     override init() {
         super.init()
@@ -145,16 +147,28 @@ final class PreviewOverlayPanel: FloatingPanel {
         overlayView.style = style
     }
 
+    override func orderOut(_ sender: Any?) {
+        targetFrame = nil
+        super.orderOut(sender)
+    }
+
     func move(to target: CGRect, animated: Bool = true) {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if isVisible && targetFrame?.matches(target, tolerance: 0.5) == true {
+            return
+        }
         if !isVisible || !animated || reduceMotion {
+            targetFrame = target
             setFrame(target, display: true)
             orderFrontRegardless()
             return
         }
         if frame.matches(target, tolerance: 0.5) {
+            targetFrame = target
             return
         }
+        targetFrame = target
+        animationCount += 1
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)

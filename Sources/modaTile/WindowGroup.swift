@@ -114,11 +114,24 @@ struct PlacementHistory {
         if !remaining.isEmpty {
             undoStack.append(UndoEntry(placements: remaining, kind: top.kind))
         } else {
+            // 仅当 undoStack 中不再存在引用该窗口的剩余条目时，才清除 originalFrames。
+            let retainedKeys: Set<String> = Set(undoStack.flatMap { entry in
+                entry.placements.flatMap { item -> [String] in
+                    var keys = [Self.windowKey(for: item.before)]
+                    if let id = item.desktopID { keys.append("cg:\(id)") }
+                    return keys
+                }
+            })
             for item in top.placements {
                 let key = Self.windowKey(for: item.before)
-                originalFrames.removeValue(forKey: key)
+                if !retainedKeys.contains(key) {
+                    originalFrames.removeValue(forKey: key)
+                }
                 if let id = item.desktopID {
-                    originalFrames.removeValue(forKey: "cg:\(id)")
+                    let cgKey = "cg:\(id)"
+                    if !retainedKeys.contains(cgKey) {
+                        originalFrames.removeValue(forKey: cgKey)
+                    }
                 }
             }
         }
@@ -206,6 +219,12 @@ extension WindowService {
     }
 
     func recall(_ group: [Placement]) async throws -> RecallResult {
+        try await serialize {
+            try await recallUnlocked(group)
+        }
+    }
+
+    private func recallUnlocked(_ group: [Placement]) async throws -> RecallResult {
         guard let main = group.first else { throw WindowProblem.noGroup }
         var result = RecallResult()
         let window = main.before.window

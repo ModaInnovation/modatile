@@ -51,32 +51,68 @@ enum EdgeSnapDetector {
     static let edgeThreshold: CGFloat = 12
     static let cornerSize: CGFloat = 48
     static let topHotZone: CGFloat = 40
+    static let seamTolerance: CGFloat = 2
+
+    private static func hasNeighbor(
+        on side: SeamSide,
+        of display: Display,
+        at coord: CGFloat,
+        in screens: [Display]
+    ) -> Bool {
+        let frame = display.frame
+        let tol = seamTolerance
+        return screens.contains { other in
+            guard !other.hasSameIdentity(as: display) else { return false }
+            let o = other.frame
+            switch side {
+            case .left:
+                return abs(o.maxX - frame.minX) <= tol && coord >= o.minY - tol && coord <= o.maxY + tol
+            case .right:
+                return abs(o.minX - frame.maxX) <= tol && coord >= o.minY - tol && coord <= o.maxY + tol
+            case .top:
+                return abs(o.minY - frame.maxY) <= tol && coord >= o.minX - tol && coord <= o.maxX + tol
+            case .bottom:
+                return abs(o.maxY - frame.minY) <= tol && coord >= o.minX - tol && coord <= o.maxX + tol
+            }
+        }
+    }
+
+    private enum SeamSide {
+        case left, right, top, bottom
+    }
 
     static func zone(
         for pointer: CGPoint,
         in display: Display,
+        screens: [Display] = [],
         stripWidth: CGFloat = 588,
         hasStripContents: Bool = true
     ) -> EdgeSnapZone? {
         guard display.frame.contains(pointer) else { return nil }
         let visible = display.visible
 
-        // Corners take precedence over side and top edges.
+        let leftSeam = hasNeighbor(on: .left, of: display, at: pointer.y, in: screens)
+        let rightSeam = hasNeighbor(on: .right, of: display, at: pointer.y, in: screens)
+        let topSeam = hasNeighbor(on: .top, of: display, at: pointer.x, in: screens)
+        let bottomSeam = hasNeighbor(on: .bottom, of: display, at: pointer.x, in: screens)
+
+        // Corners take precedence over side and top edges, unless touching an internal seam.
         if pointer.x <= visible.minX + cornerSize && pointer.y >= visible.maxY - cornerSize {
-            return .tile(.topLeft)
+            return (leftSeam || topSeam) ? nil : .tile(.topLeft)
         }
         if pointer.x >= visible.maxX - cornerSize && pointer.y >= visible.maxY - cornerSize {
-            return .tile(.topRight)
+            return (rightSeam || topSeam) ? nil : .tile(.topRight)
         }
         if pointer.x <= visible.minX + cornerSize && pointer.y <= visible.minY + cornerSize {
-            return .tile(.bottomLeft)
+            return (leftSeam || bottomSeam) ? nil : .tile(.bottomLeft)
         }
         if pointer.x >= visible.maxX - cornerSize && pointer.y <= visible.minY + cornerSize {
-            return .tile(.bottomRight)
+            return (rightSeam || bottomSeam) ? nil : .tile(.bottomRight)
         }
 
         // Top edge (40pt hot zone including menu bar area above visible.maxY).
         if pointer.y >= visible.maxY - topHotZone {
+            if topSeam { return nil }
             let maxCenterHalf = max(0, (visible.width - cornerSize * 2) * 0.30)
             let centerHalf = min(max(stripWidth * 0.35, 140), maxCenterHalf)
             if hasStripContents && abs(pointer.x - visible.midX) <= centerHalf {
@@ -87,10 +123,10 @@ enum EdgeSnapDetector {
 
         // Left / right edges (12pt).
         if pointer.x <= visible.minX + edgeThreshold {
-            return .tile(.left)
+            return leftSeam ? nil : .tile(.left)
         }
         if pointer.x >= visible.maxX - edgeThreshold {
-            return .tile(.right)
+            return rightSeam ? nil : .tile(.right)
         }
 
         return nil

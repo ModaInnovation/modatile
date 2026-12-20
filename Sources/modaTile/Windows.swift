@@ -99,8 +99,27 @@ extension AXUIElement {
 actor WindowService {
     private var measurements: [(window: WindowRef, minimum: CGSize, accepted: CGSize)] = []
     private let system = AXUIElementCreateSystemWide()
+    private var isSerialBusy = false
+    private var serialWaiters: [CheckedContinuation<Void, Never>] = []
 
     init() { AXUIElementSetMessagingTimeout(system, 0.18) }
+
+    // 严格 FIFO 异步互斥锁，避免跨 await Task.sleep 的 actor 重入交错写入窗口。
+    func serialize<T>(_ operation: () async throws -> T) async rethrows -> T {
+        if isSerialBusy {
+            await withCheckedContinuation { serialWaiters.append($0) }
+        } else {
+            isSerialBusy = true
+        }
+        defer {
+            if !serialWaiters.isEmpty {
+                serialWaiters.removeFirst().resume()
+            } else {
+                isSerialBusy = false
+            }
+        }
+        return try await operation()
+    }
 
     nonisolated func check(_ element: AXUIElement) throws {
         AXUIElementSetMessagingTimeout(element, 0.18)
@@ -115,7 +134,7 @@ actor WindowService {
         guard AccessibilityAccess.current().permits(bundleID) else { throw WindowProblem.permission }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.18)
-        guard let window = app.child(kAXFocusedWindowAttribute) else {
+        guard let window = app.child(kAXFocusedWindowAttribute) ?? app.child(kAXMainWindowAttribute) else {
             throw WindowProblem.unavailable
         }
         try check(window)
@@ -271,6 +290,12 @@ actor WindowService {
     }
 
     func restore(_ original: Snapshot, ifUnchanged expected: CGRect? = nil) async throws {
+        try await serialize {
+            try await restoreUnlocked(original, ifUnchanged: expected)
+        }
+    }
+
+    private func restoreUnlocked(_ original: Snapshot, ifUnchanged expected: CGRect? = nil) async throws {
         let element = original.window.element
         try check(element)
         guard let current = element.frame else { throw WindowProblem.unavailable }
@@ -299,11 +324,13 @@ actor WindowService {
     }
 
     func moveToDisplay(_ snapshot: Snapshot, from source: Display, to target: Display, gap: CGFloat) async throws -> Placement {
-        try check(snapshot.window.element)
-        let destination = Display.movedFrame(snapshot.frame, from: source, to: target, gap: gap)
-        let result = try await move(snapshot, to: destination, tile: .center, display: target)
-        if result.desktopID == nil, let identified = await identify([result]).first { return identified }
-        return result
+        try await serialize {
+            try check(snapshot.window.element)
+            let destination = Display.movedFrame(snapshot.frame, from: source, to: target, gap: gap)
+            let result = try await move(snapshot, to: destination, tile: .center, display: target)
+            if result.desktopID == nil, let identified = await identify([result]).first { return identified }
+            return result
+        }
     }
 
     func adjustment(_ first: Snapshot, _ second: Snapshot, tile: Tile, display: Display, gap: CGFloat) throws -> Adjustment {
@@ -319,6 +346,14 @@ actor WindowService {
 
     func place(_ snapshot: Snapshot, tile: Tile, display: Display, gap: CGFloat,
                pairedWith previous: Placement?, afterDrag: Bool = false, smartFit: Bool = false) async throws -> PlaceOutcome {
+        try await serialize {
+            try await placeUnlocked(snapshot, tile: tile, display: display, gap: gap,
+                                    pairedWith: previous, afterDrag: afterDrag, smartFit: smartFit)
+        }
+    }
+
+    private func placeUnlocked(_ snapshot: Snapshot, tile: Tile, display: Display, gap: CGFloat,
+                               pairedWith previous: Placement?, afterDrag: Bool = false, smartFit: Bool = false) async throws -> PlaceOutcome {
         try check(snapshot.window.element)
         guard afterDrag || snapshot.window.element.frame?.matches(snapshot.frame) == true else { throw WindowProblem.changed }
         if !afterDrag, snapshot.desktopID != nil { try await validate(snapshot) }
@@ -336,7 +371,7 @@ actor WindowService {
             if !tile.preservesGap(between: projected, and: occupied, gap: gap) {
                 let first = Snapshot(window: previous.before.window, frame: occupied)
                 let request = try adjustment(first, snapshot, tile: previous.tile, display: display, gap: gap)
-                return .smartFitted(try await apply(request))
+                return .smartFitted(try await applyUnlocked(request))
             }
         }
         let target = tile.frame(in: display.workArea, gap: gap)
@@ -357,7 +392,7 @@ actor WindowService {
                         b.desktopID = snapshot.desktopID
                         return .smartFitted(await identify([a, b]))
                     } catch {
-                        try? await restore(first, ifUnchanged: a.after)
+                        try? await restoreUnlocked(first, ifUnchanged: a.after)
                         throw error
                     }
                 }
@@ -366,19 +401,21 @@ actor WindowService {
             if result.desktopID == nil, let identified = await identify([result]).first { return .placed(identified) }
             return .placed(result)
         } catch {
-            try await restore(snapshot)
+            try await restoreUnlocked(snapshot)
             throw error
         }
     }
 
     func placeDirect(_ snapshot: Snapshot, tile: Tile, display: Display, gap: CGFloat, afterDrag: Bool = false) async throws -> Placement {
-        try check(snapshot.window.element)
-        guard afterDrag || snapshot.window.element.frame?.matches(snapshot.frame) == true else { throw WindowProblem.changed }
-        if !afterDrag, snapshot.desktopID != nil { try await validate(snapshot) }
-        let target = tile.frame(in: display.workArea, gap: gap)
-        let result = try await move(snapshot, to: target, tile: tile, display: display)
-        if result.desktopID == nil, let identified = await identify([result]).first { return identified }
-        return result
+        try await serialize {
+            try check(snapshot.window.element)
+            guard afterDrag || snapshot.window.element.frame?.matches(snapshot.frame) == true else { throw WindowProblem.changed }
+            if !afterDrag, snapshot.desktopID != nil { try await validate(snapshot) }
+            let target = tile.frame(in: display.workArea, gap: gap)
+            let result = try await move(snapshot, to: target, tile: tile, display: display)
+            if result.desktopID == nil, let identified = await identify([result]).first { return identified }
+            return result
+        }
     }
 
     func validate(_ snapshot: Snapshot, id: CGWindowID? = nil) async throws {
@@ -391,6 +428,12 @@ actor WindowService {
     }
 
     func apply(_ request: Adjustment) async throws -> [Placement] {
+        try await serialize {
+            try await applyUnlocked(request)
+        }
+    }
+
+    private func applyUnlocked(_ request: Adjustment) async throws -> [Placement] {
         let first = request.first, second = request.second, split = request.split
         guard first.window != second.window, let pair = split.tile.pair else { throw WindowProblem.unavailable }
         try await validate(first)
@@ -422,9 +465,9 @@ actor WindowService {
             // 一扇窗失效时仍要独立恢复另一扇窗。
             var failure: Error?
             if touchedSecond {
-                do { try await restore(second, ifUnchanged: secondResult?.after) } catch { failure = error }
+                do { try await restoreUnlocked(second, ifUnchanged: secondResult?.after) } catch { failure = error }
             }
-            try await restore(first, ifUnchanged: firstResult?.after)
+            try await restoreUnlocked(first, ifUnchanged: firstResult?.after)
             if let failure { throw failure }
             throw error
         }
@@ -432,6 +475,13 @@ actor WindowService {
 
     func placeZones(_ entries: [Assignment], afterDrag: Bool = false, screens: [Display],
                     anchoredBy anchor: Placement? = nil) async throws -> [Placement] {
+        try await serialize {
+            try await placeZonesUnlocked(entries, afterDrag: afterDrag, screens: screens, anchoredBy: anchor)
+        }
+    }
+
+    private func placeZonesUnlocked(_ entries: [Assignment], afterDrag: Bool = false, screens: [Display],
+                                    anchoredBy anchor: Placement? = nil) async throws -> [Placement] {
         guard !entries.isEmpty, !afterDrag || entries.count == 1 else { throw WindowProblem.unavailable }
         let desktop = DesktopWindow.current()
         if let anchor {
@@ -475,10 +525,10 @@ actor WindowService {
         } catch {
             var failed = false
             if let writing {
-                do { try await restore(writing) } catch { failed = true }
+                do { try await restoreUnlocked(writing) } catch { failed = true }
             }
             for item in completed.reversed() {
-                do { try await restore(item.before, ifUnchanged: item.after) } catch { failed = true }
+                do { try await restoreUnlocked(item.before, ifUnchanged: item.after) } catch { failed = true }
             }
             if failed { throw WindowProblem.restore }
             throw error
@@ -507,20 +557,22 @@ actor WindowService {
     }
 
     func undo(_ placements: [Placement], screens: [Display]) async -> [Int: WindowProblem] {
-        var failures = [Int: WindowProblem]()
-        for index in placements.indices.reversed() {
-            let placement = placements[index]
-            do {
-                guard screens.containsDisplay(placement.display),
-                      placement.requiredDisplays.allSatisfy({ screens.containsDisplay($0) }) else {
-                    throw WindowProblem.displayMissing
-                }
-                let target = Snapshot(window: placement.before.window, frame: placement.after)
-                try await validate(target, id: placement.desktopID)
-                try await restore(placement.before, ifUnchanged: placement.after)
-            } catch { failures[index] = error as? WindowProblem ?? .restore }
+        await serialize {
+            var failures = [Int: WindowProblem]()
+            for index in placements.indices.reversed() {
+                let placement = placements[index]
+                do {
+                    guard screens.containsDisplay(placement.display),
+                          placement.requiredDisplays.allSatisfy({ screens.containsDisplay($0) }) else {
+                        throw WindowProblem.displayMissing
+                    }
+                    let target = Snapshot(window: placement.before.window, frame: placement.after)
+                    try await validate(target, id: placement.desktopID)
+                    try await restoreUnlocked(placement.before, ifUnchanged: placement.after)
+                } catch { failures[index] = error as? WindowProblem ?? .restore }
+            }
+            return failures
         }
-        return failures
     }
 
     static func alignedOrigin(size: CGSize, target: CGRect, tile: Tile, area: CGRect) -> CGPoint {
