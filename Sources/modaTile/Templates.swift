@@ -25,6 +25,29 @@ struct Partition: Equatable, Codable, Sendable {
         }
     }
 
+    static let snapTargets: [Int] = [33, 50, 67]
+    static let snapTolerance: CGFloat = 2
+
+    static func snappedPercent(from position: CGFloat, length: CGFloat, step: Int = 5) -> Int {
+        let raw = min(99, max(1, 100 * position / max(length, 1)))
+        if let target = snapTargets.min(by: { abs(CGFloat($0) - raw) < abs(CGFloat($1) - raw) }),
+           abs(CGFloat(target) - raw) <= snapTolerance {
+            return target
+        }
+        let stepSize = max(1, step)
+        let stepped = Int((raw / CGFloat(stepSize)).rounded()) * stepSize
+        return min(95, max(5, stepped))
+    }
+
+    func equalized(in length: CGFloat) -> Partition {
+        switch unit {
+        case .percent:
+            return Partition(axis: axis, unit: .percent, value: 50)
+        case .first, .second:
+            return Partition(axis: axis, unit: unit, value: max(1, Int((length / 2).rounded())))
+        }
+    }
+
     func setting(_ position: CGFloat, length: CGFloat, unit: Unit) -> Partition {
         let value: CGFloat
         switch unit {
@@ -51,7 +74,7 @@ struct Template: Identifiable, Equatable, Codable, Sendable {
     var cuts: [String: Partition] = [:]
     var title: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? tr("开发工作台", "Development") : trimmed
+        return trimmed.isEmpty ? tr("未命名布局", "Untitled Layout") : trimmed
     }
     static let development = Template(id: UUID(uuidString: "148B6930-92B4-4378-86C7-341956263D89")!, cuts: [
         "": Partition(axis: .columns, value: 70), "1": Partition(axis: .rows, value: 40),

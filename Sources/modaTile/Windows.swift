@@ -2,6 +2,34 @@ import AppKit
 import ModaAppCore
 import ModaPermissions
 
+struct AppDragQuirk: Sendable {
+    let bundleIdentifier: String
+    let allowsLeftSidebarFallbackDrag: Bool
+    let sidebarMaxWidth: CGFloat
+    let sidebarWidthFraction: CGFloat
+}
+
+enum AppDragQuirks {
+    static let table: [String: AppDragQuirk] = [
+        "com.tencent.xinWeChat": AppDragQuirk(
+            bundleIdentifier: "com.tencent.xinWeChat",
+            allowsLeftSidebarFallbackDrag: true,
+            sidebarMaxWidth: 140,
+            sidebarWidthFraction: 0.2
+        ),
+    ]
+
+    static func quirk(for bundleIdentifier: String?) -> AppDragQuirk? {
+        guard let bundleIdentifier else { return nil }
+        return table[bundleIdentifier]
+    }
+
+    static func allowsFallbackDrag(bundleIdentifier: String?, frame: CGRect, point: CGPoint) -> Bool {
+        guard let quirk = quirk(for: bundleIdentifier), quirk.allowsLeftSidebarFallbackDrag else { return false }
+        return frame.contains(point) && point.x - frame.minX < min(quirk.sidebarMaxWidth, frame.width * quirk.sidebarWidthFraction)
+    }
+}
+
 enum WindowProblem: LocalizedError {
     case permission, unavailable, fullScreen, fixed, failed, expired, noGroup, changed, restore, overlap, offSpace, displayMissing
 
@@ -140,7 +168,7 @@ actor WindowService {
         try check(window)
         guard let frame = window.frame else { throw WindowProblem.unavailable }
         var snapshot = Snapshot(window: WindowRef(element: window), frame: frame)
-        snapshot.desktopID = DesktopWindow.current().uniqueID(for: snapshot)
+        snapshot.desktopID = DesktopWindow.current().resolveID(for: snapshot.window, frame: frame)
         return snapshot
     }
 
@@ -167,12 +195,15 @@ actor WindowService {
               let frame = window.frame,
               !titleBarOnly || DragOrigin(frame: frame, point: point).onTitleBar
                   || (hitUnavailable
-                      && NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.tencent.xinWeChat"
-                      && DragOrigin(frame: frame, point: point).inLeftSidebar),
+                      && AppDragQuirks.allowsFallbackDrag(
+                          bundleIdentifier: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+                          frame: frame,
+                          point: point
+                      )),
               window.attribute(kAXRoleAttribute) as? String == kAXWindowRole else { return nil }
         var snapshot = Snapshot(window: WindowRef(element: window), frame: frame)
         let visible = DesktopWindow.current()
-        snapshot.desktopID = visible.uniqueID(for: snapshot)
+        snapshot.desktopID = visible.resolveID(for: snapshot.window, frame: frame)
         if snapshot.desktopID == nil, let top = visible.first(where: { $0.frame.contains(point) }),
            top.matches(snapshot.window, frame: frame) { snapshot.desktopID = top.id }
         return snapshot
@@ -185,10 +216,11 @@ actor WindowService {
         let application = AXUIElementCreateApplication(desktop.pid)
         AXUIElementSetMessagingTimeout(application, 0.18)
         guard let windows = application.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return nil }
-        return windows.first {
-            $0.attribute(kAXRoleAttribute) as? String == kAXWindowRole
-                && $0.frame?.matches(desktop.frame, tolerance: 4) == true
+        let axWindows = windows.filter { $0.attribute(kAXRoleAttribute) as? String == kAXWindowRole }
+        if let exact = axWindows.first(where: { AXWindowIdentifier.windowID(for: $0) == desktop.id }) {
+            return exact
         }
+        return axWindows.first { $0.frame?.matches(desktop.frame, tolerance: 4) == true }
     }
 
     func isMoving(_ window: WindowRef, from start: DragOrigin, pointer: CGPoint,
@@ -439,8 +471,8 @@ actor WindowService {
         try await validate(first)
         try await validate(second)
         let desktop = DesktopWindow.current()
-        let firstID = first.desktopID ?? desktop.uniqueID(for: first)
-        let secondID = second.desktopID ?? desktop.uniqueID(for: second)
+        let firstID = first.desktopID ?? desktop.resolveID(for: first.window, frame: first.frame)
+        let secondID = second.desktopID ?? desktop.resolveID(for: second.window, frame: second.frame)
         var firstResult: Placement?
         var secondResult: Placement?
         var touchedSecond = false
@@ -495,7 +527,7 @@ actor WindowService {
                       !desktop.contains(where: { $0.id != id && $0.occupies(entry.zone.frame) }) else { throw WindowProblem.changed }
             }
         }
-        let ids = entries.map { $0.snapshot.desktopID ?? desktop.uniqueID(for: $0.snapshot) }
+        let ids = entries.map { $0.snapshot.desktopID ?? desktop.resolveID(for: $0.snapshot.window, frame: $0.snapshot.frame) }
         if !afterDrag {
             for (index, entry) in entries.enumerated() {
                 guard !entries.prefix(index).contains(where: { $0.snapshot.window == entry.snapshot.window }) else {
@@ -517,7 +549,13 @@ actor WindowService {
                 result.trackSource(in: screens)
                 completed.append(result)
                 writing = nil
-                guard entry.zone.frame.contains(result.after) else { throw WindowProblem.overlap }
+                let allowedArea: CGRect
+                if entry.zone.screens.count >= 2, let span = DisplayGroup.canvasArea(entry.zone.screens) {
+                    allowedArea = span.union(entry.zone.frame)
+                } else {
+                    allowedArea = entry.zone.frame
+                }
+                guard allowedArea.contains(result.after) else { throw WindowProblem.overlap }
             }
             for item in completed where item.before.window.element.frame != item.after { throw WindowProblem.changed }
             if let anchor { try await validate(anchor.current) }
@@ -543,8 +581,7 @@ actor WindowService {
             let desktop = DesktopWindow.current()
             let identified = placements.map { item in
                 var result = item
-                let current = Snapshot(window: item.before.window, frame: item.after)
-                if item.desktopID == nil { result.desktopID = desktop.uniqueID(for: current) }
+                if item.desktopID == nil { result.desktopID = desktop.resolveID(for: item.before.window, frame: item.after) }
                 return result
             }
             let ids = identified.compactMap(\.desktopID)

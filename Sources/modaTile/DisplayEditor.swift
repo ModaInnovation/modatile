@@ -32,13 +32,44 @@ struct DisplayEditor: View {
     let screens: [Display]
     let gap: CGFloat
     @ViewState private var draft: DisplayGroup
+    @ViewState private var autoSaveSuppressedForDraft: DisplayGroup?
     @ViewState private var deleting = false
 
     init(library: Templates, screens: [Display], gap: CGFloat) {
         self.library = library
         self.screens = screens
         self.gap = gap
-        _draft = ViewState(initialValue: library.groups.first ?? DisplayGroup(name: tr("办公室", "Office"), screens: screens))
+        _draft = ViewState(initialValue: library.groups.first ?? DisplayGroup(name: "", screens: screens))
+    }
+
+    static func deleteGroup(id: UUID, from groups: inout [DisplayGroup], screens: [Display]) -> DisplayGroup {
+        groups.removeAll { $0.id == id }
+        return groups.first ?? DisplayGroup(name: "", screens: screens)
+    }
+
+    @discardableResult
+    static func autoSave(
+        _ candidate: DisplayGroup,
+        into groups: inout [DisplayGroup],
+        screens: [Display],
+        templates: [Template],
+        gap: CGFloat,
+        separateSpaces: Bool
+    ) -> Bool {
+        let trimmed = candidate.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let board = candidate.board(screens: screens, templates: templates, gap: gap, separateSpaces: separateSpaces)
+        guard board.problem == nil else { return false }
+        var normalized = candidate
+        normalized.name = trimmed
+        if let index = groups.firstIndex(where: { $0.id == normalized.id }) {
+            if groups[index] != normalized {
+                groups[index] = normalized
+            }
+        } else {
+            groups.append(normalized)
+        }
+        return true
     }
 
     private var saved: Bool { library.groups.contains { $0.id == draft.id } }
@@ -53,10 +84,12 @@ struct DisplayEditor: View {
         VStack(spacing: 11) {
             HStack {
                 Menu(saved ? draft.name : tr("新组合", "New group")) {
-                    ForEach(library.groups) { group in Button(group.name) { draft = group } }
+                    ForEach(library.groups) { group in Button(group.name) { applyProgrammaticDraft(group) } }
                 }.frame(width: 166).disabled(library.groups.isEmpty)
                 IconAction(title: tr("新建组合", "New group"), symbol: "plus") {
-                    draft = DisplayGroup(name: tr("组合 \(library.groups.count + 1)", "Group \(library.groups.count + 1)"), screens: screens)
+                    let created = DisplayGroup(name: tr("组合 \(library.groups.count + 1)", "Group \(library.groups.count + 1)"), screens: screens)
+                    applyProgrammaticDraft(created)
+                    Self.autoSave(created, into: &library.groups, screens: screens, templates: library.saved, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
                 }
                 IconAction(title: tr("按已连接的显示器重建", "Reset to connected displays"), symbol: "arrow.clockwise") {
                     draft.slots = DisplayGroup(name: draft.name, screens: screens).slots
@@ -94,30 +127,57 @@ struct DisplayEditor: View {
             HStack {
                 if let problem = board.problem {
                     Text(problem).foregroundStyle(ModaTheme.warning).font(.callout)
+                } else if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(tr("请输入组合名称以自动保存。", "Enter a group name to save automatically."))
+                        .font(.callout).foregroundStyle(ModaTheme.warning)
                 } else if NSScreen.screensHaveSeparateSpaces && screens.count > 1 {
                     Text(tr("独立空间已开启，跨屏画布不可用。", "Spanning is unavailable with separate Spaces."))
                         .font(.callout).foregroundStyle(ModaTheme.quiet)
+                } else if saved {
+                    Text(tr("更改已自动保存", "Changes saved automatically"))
+                        .font(.callout).foregroundStyle(ModaTheme.quiet)
                 }
                 Spacer()
-                Button(tr("保存组合", "Save group")) {
-                    draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    library.groups = [draft] + library.groups.filter { $0.id != draft.id }
-                }.buttonStyle(ActionStyle(prominent: true))
-                    .disabled(board.problem != nil || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || library.groups.first == draft)
             }
+        }
+        .onChange(of: draft) { _, updated in
+            if autoSaveSuppressedForDraft == updated {
+                autoSaveSuppressedForDraft = nil
+                return
+            }
+            autoSaveSuppressedForDraft = nil
+            autoSave(updated)
         }
         .onChange(of: screens) { _, new in
             if !saved && draft.slots.allSatisfy({ $0.label.isEmpty && $0.included && !$0.spans && $0.templateID == nil }) {
-                draft = DisplayGroup(name: draft.name, screens: new)
+                applyProgrammaticDraft(DisplayGroup(name: draft.name, screens: new))
             }
         }
         .alert(tr("删除当前组合？", "Delete this group?"), isPresented: $deleting) {
             Button(tr("删除", "Delete"), role: .destructive) {
-                library.groups.removeAll { $0.id == draft.id }
-                draft = library.groups.first ?? DisplayGroup(name: tr("办公室", "Office"), screens: screens)
+                let replacement = Self.deleteGroup(id: draft.id, from: &library.groups, screens: screens)
+                applyProgrammaticDraft(replacement)
             }
             Button(tr("取消", "Cancel"), role: .cancel) {}
         }
+    }
+
+    private func applyProgrammaticDraft(_ next: DisplayGroup) {
+        if next != draft {
+            autoSaveSuppressedForDraft = next
+            draft = next
+        }
+    }
+
+    private func autoSave(_ candidate: DisplayGroup) {
+        Self.autoSave(
+            candidate,
+            into: &library.groups,
+            screens: screens,
+            templates: library.saved,
+            gap: gap,
+            separateSpaces: NSScreen.screensHaveSeparateSpaces
+        )
     }
 
     private func position(_ slot: ScreenSlot) -> String {

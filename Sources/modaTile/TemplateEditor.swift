@@ -20,7 +20,7 @@ struct TemplateEditor: View {
                 IconAction(title: tr("新建模板", "New template"), symbol: "plus", action: { library.add(copy: false) })
                 IconAction(title: tr("复制模板", "Duplicate template"), symbol: "doc.on.doc", action: { library.add(copy: true) })
                 Spacer()
-                TextField(tr("开发工作台", "Development"), text: $library.active.name)
+                TextField(tr("未命名布局", "Untitled Layout"), text: $library.active.name)
                     .textFieldStyle(.roundedBorder).frame(width: 202).accessibilityLabel(tr("模板名称", "Template name"))
                 IconAction(title: tr("删除模板", "Delete template"), symbol: "trash", action: { deleting = true })
                     .disabled(library.saved.count == 1)
@@ -112,15 +112,25 @@ struct TemplateEditor: View {
                         .frame(width: vertical ? 3 : min(26, rect.width), height: vertical ? min(26, rect.height) : 3)
                         .frame(width: vertical ? 13 : rect.width, height: vertical ? rect.height : 13)
                         .contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("editor"))
+                        .help(tr("拖动调整（吸附 33%/50%/67%），双击均分", "Drag to adjust (snaps to 33%/50%/67%), double-click to equalize"))
+                        .onTapGesture(count: 2) {
+                            divider = handle.id
+                            library.active.cuts[handle.id] = handle.cut.equalized(in: handle.length)
+                        }
+                        .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("editor"))
                             .onChanged { event in
                                 divider = handle.id
                                 guard hypot(event.translation.width, event.translation.height) > 1 else { return }
                                 let axis = handle.cut.axis
-                                let position = axis.start(projection.source) + (axis.coordinate(event.location) - axis.start(projection.bounds))
+                                let rawPosition = axis.start(projection.source) + (axis.coordinate(event.location) - axis.start(projection.bounds))
                                     * axis.length(projection.source) / axis.length(projection.bounds) - axis.start(handle.area) - projection.halfGap
-                                library.active.cuts[handle.id] = handle.cut.setting(min(max(1, position), handle.length - 1),
-                                    length: handle.length, unit: handle.cut.unit)
+                                let clamped = min(max(1, rawPosition), handle.length - 1)
+                                if handle.cut.unit == .percent {
+                                    let percent = Partition.snappedPercent(from: clamped, length: handle.length)
+                                    library.active.cuts[handle.id] = Partition(axis: axis, unit: .percent, value: percent)
+                                } else {
+                                    library.active.cuts[handle.id] = handle.cut.setting(clamped, length: handle.length, unit: handle.cut.unit)
+                                }
                             })
                         .position(x: rect.midX, y: rect.midY)
                 }
