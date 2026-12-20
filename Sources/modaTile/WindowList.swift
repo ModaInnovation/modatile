@@ -1,6 +1,26 @@
 import AppKit
+import Darwin
 import ModaAppCore
 import ModaPermissions
+
+enum AXWindowIdentifier {
+    typealias Resolver = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+
+    static let defaultResolver: Resolver? = {
+        guard let handle = dlopen(nil, RTLD_LAZY),
+              let symbol = dlsym(handle, "_AXUIElementGetWindow") else {
+            return nil
+        }
+        return unsafeBitCast(symbol, to: Resolver.self)
+    }()
+
+    static func windowID(for element: AXUIElement, resolver: Resolver? = defaultResolver) -> CGWindowID? {
+        guard let resolver else { return nil }
+        var id: CGWindowID = 0
+        guard resolver(element, &id) == .success, id != 0 else { return nil }
+        return id
+    }
+}
 
 struct DesktopWindow {
     let pid: pid_t
@@ -30,6 +50,35 @@ extension Array where Element == DesktopWindow {
         let matches = filter { $0.matches(snapshot.window, frame: snapshot.frame) }
         return matches.count == 1 ? matches.first?.id : nil
     }
+
+    func resolveID(
+        for window: WindowRef,
+        frame: CGRect,
+        resolver: AXWindowIdentifier.Resolver? = AXWindowIdentifier.defaultResolver
+    ) -> CGWindowID? {
+        if let exactID = AXWindowIdentifier.windowID(for: window.element, resolver: resolver),
+           contains(where: { $0.id == exactID && $0.pid == window.pid }) {
+            return exactID
+        }
+        return uniqueID(for: Snapshot(window: window, frame: frame))
+    }
+
+    func index(
+        for window: WindowRef,
+        frame: CGRect,
+        byID: [CGWindowID: Int]? = nil,
+        resolver: AXWindowIdentifier.Resolver? = AXWindowIdentifier.defaultResolver
+    ) -> Int? {
+        if let exactID = AXWindowIdentifier.windowID(for: window.element, resolver: resolver) {
+            if let mapped = byID?[exactID], indices.contains(mapped), self[mapped].pid == window.pid {
+                return mapped
+            }
+            if byID == nil, let found = firstIndex(where: { $0.id == exactID && $0.pid == window.pid }) {
+                return found
+            }
+        }
+        return firstIndex(where: { $0.matches(window, frame: frame) })
+    }
 }
 
 struct Candidate: Sendable {
@@ -45,9 +94,10 @@ struct WindowList: Sendable {
 
     init(main: Candidate, others: [Candidate]) {
         self.main = main
+        let all = [main] + others
         self.others = others.map { item in
             var item = item
-            item.requiresClick = item.requiresClick || item.title.isEmpty || ([main] + others).contains { other in
+            item.requiresClick = item.requiresClick || item.title.isEmpty || all.contains { other in
                 other.snapshot.window != item.snapshot.window && other.snapshot.window.pid == item.snapshot.window.pid &&
                     other.title == item.title
             }
@@ -64,7 +114,7 @@ extension WindowService {
     }
 
     private nonisolated func scan(pid: pid_t, excluding main: WindowRef, visible: [DesktopWindow],
-                                  access: AccessibilityAccess) throws -> [(Int, Snapshot)] {
+                                  visibleByID: [CGWindowID: Int], access: AccessibilityAccess) throws -> [(Int, Snapshot)] {
         try Task.checkCancellation()
         guard let running = NSRunningApplication(processIdentifier: pid), !running.isHidden,
               access.permits(running.bundleIdentifier) else { return [] }
@@ -75,10 +125,11 @@ extension WindowService {
             try Task.checkCancellation()
             let ref = WindowRef(element: element)
             guard ref != main, element.attribute(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
-                  let frame = element.frame, let index = visible.firstIndex(where: { $0.matches(ref, frame: frame) }),
+                  let frame = element.frame,
+                  let index = visible.index(for: ref, frame: frame, byID: visibleByID),
                   (try? check(element)) != nil else { return nil }
             var snapshot = Snapshot(window: ref, frame: frame)
-            snapshot.desktopID = visible.uniqueID(for: snapshot)
+            snapshot.desktopID = visible[index].pid == ref.pid ? visible[index].id : visible.resolveID(for: ref, frame: frame)
             return (index, snapshot)
         }
     }
@@ -88,6 +139,11 @@ extension WindowService {
         let visible = DesktopWindow.current().filter { item in
             guard let owner = Display.containing(item.frame, in: screens) else { return false }
             return display == nil || owner == display
+        }
+        var visibleByID: [CGWindowID: Int] = [:]
+        visibleByID.reserveCapacity(visible.count)
+        for (index, item) in visible.enumerated() {
+            visibleByID[item.id] = index
         }
         let access = AccessibilityAccess.current()
         var seen = Set<pid_t>()
@@ -101,7 +157,7 @@ extension WindowService {
                     ordered += batch.map { (index, snapshot) in (index, candidate(snapshot)) }
                 }
                 group.addTask { [self] in
-                    try scan(pid: pid, excluding: main.window, visible: visible, access: access)
+                    try scan(pid: pid, excluding: main.window, visible: visible, visibleByID: visibleByID, access: access)
                 }
             }
             for try await batch in group {

@@ -56,7 +56,11 @@ struct DisplayEditor: View {
                     ForEach(library.groups) { group in Button(group.name) { draft = group } }
                 }.frame(width: 166).disabled(library.groups.isEmpty)
                 IconAction(title: tr("新建组合", "New group"), symbol: "plus") {
-                    draft = DisplayGroup(name: tr("组合 \(library.groups.count + 1)", "Group \(library.groups.count + 1)"), screens: screens)
+                    let created = DisplayGroup(name: tr("组合 \(library.groups.count + 1)", "Group \(library.groups.count + 1)"), screens: screens)
+                    draft = created
+                    if created.board(screens: screens, templates: library.saved, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces).problem == nil {
+                        library.groups.append(created)
+                    }
                 }
                 IconAction(title: tr("按已连接的显示器重建", "Reset to connected displays"), symbol: "arrow.clockwise") {
                     draft.slots = DisplayGroup(name: draft.name, screens: screens).slots
@@ -94,17 +98,21 @@ struct DisplayEditor: View {
             HStack {
                 if let problem = board.problem {
                     Text(problem).foregroundStyle(ModaTheme.warning).font(.callout)
+                } else if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(tr("请输入组合名称以自动保存。", "Enter a group name to save automatically."))
+                        .font(.callout).foregroundStyle(ModaTheme.warning)
                 } else if NSScreen.screensHaveSeparateSpaces && screens.count > 1 {
                     Text(tr("独立空间已开启，跨屏画布不可用。", "Spanning is unavailable with separate Spaces."))
                         .font(.callout).foregroundStyle(ModaTheme.quiet)
+                } else if saved {
+                    Text(tr("更改已自动保存", "Changes saved automatically"))
+                        .font(.callout).foregroundStyle(ModaTheme.quiet)
                 }
                 Spacer()
-                Button(tr("保存组合", "Save group")) {
-                    draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    library.groups = [draft] + library.groups.filter { $0.id != draft.id }
-                }.buttonStyle(ActionStyle(prominent: true))
-                    .disabled(board.problem != nil || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || library.groups.first == draft)
             }
+        }
+        .onChange(of: draft) { _, updated in
+            autoSave(updated)
         }
         .onChange(of: screens) { _, new in
             if !saved && draft.slots.allSatisfy({ $0.label.isEmpty && $0.included && !$0.spans && $0.templateID == nil }) {
@@ -117,6 +125,22 @@ struct DisplayEditor: View {
                 draft = library.groups.first ?? DisplayGroup(name: tr("办公室", "Office"), screens: screens)
             }
             Button(tr("取消", "Cancel"), role: .cancel) {}
+        }
+    }
+
+    private func autoSave(_ candidate: DisplayGroup) {
+        let trimmed = candidate.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let board = candidate.board(screens: screens, templates: library.saved, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
+        guard board.problem == nil else { return }
+        var normalized = candidate
+        normalized.name = trimmed
+        if let index = library.groups.firstIndex(where: { $0.id == normalized.id }) {
+            if library.groups[index] != normalized {
+                library.groups[index] = normalized
+            }
+        } else {
+            library.groups.append(normalized)
         }
     }
 

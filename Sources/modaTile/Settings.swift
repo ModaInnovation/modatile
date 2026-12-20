@@ -127,7 +127,12 @@ private struct LayoutsPreferences: View {
             let strip = library.strip(on: screen, screens: app.screens, gap: CGFloat(app.gap),
                                       separateSpaces: NSScreen.screensHaveSeparateSpaces)
             VStack(spacing: 10) {
-                StripDemo(contents: strip, gap: CGFloat(app.gap), portrait: screen.visible.height > screen.visible.width)
+                StripDemo(
+                    contents: strip,
+                    gap: CGFloat(app.gap),
+                    portrait: screen.visible.height > screen.visible.width,
+                    onRestoreDefaults: { library.stripSelection = nil }
+                )
                     .id(ModaLocale.shared.language)
                 Instructions(keys: app.shortcuts, trigger: strip.count == 0 ? .off : app.trigger)
             }
@@ -216,6 +221,23 @@ private struct LayoutsPreferences: View {
                         .accessibilityLabel(tr("窗口间距", "Window spacing"))
                 }
             }
+            HStack(spacing: 8) {
+                Spacer(minLength: 35)
+                Picker(tr("间距预设", "Spacing presets"), selection: Binding<SpacingPreset?>(
+                    get: { SpacingPreset(rawValue: app.gap) },
+                    set: { if let preset = $0 { app.gap = preset.rawValue } }
+                )) {
+                    ForEach(SpacingPreset.allCases, id: \.self) { preset in
+                        Text(preset.title).tag(Optional(preset))
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 340)
+                .accessibilityLabel(tr("窗口间距预设", "Window spacing presets"))
+            }
+            .padding(.bottom, 12)
+            .padding(.trailing, 14)
         }
 
         if !app.message.isEmpty {
@@ -305,20 +327,19 @@ private struct GeneralPreferences: View {
     }
 }
 
-private struct Wallpaper: View {
-    var body: some View {
-        GeometryReader { geo in
-            if let image = TileAssets.coast {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .clipped()
-            } else {
-                ModaTheme.accent.opacity(0.10)
-            }
+private enum SpacingPreset: Int, CaseIterable {
+    case none = 0
+    case compact = 6
+    case standard = 12
+    case relaxed = 20
+
+    var title: String {
+        switch self {
+        case .none: tr("无 (0)", "None (0)")
+        case .compact: tr("紧凑 (6)", "Compact (6)")
+        case .standard: tr("标准 (12)", "Standard (12)")
+        case .relaxed: tr("宽松 (20)", "Relaxed (20)")
         }
-        .accessibilityHidden(true)
     }
 }
 
@@ -327,20 +348,23 @@ private struct MiniWindow: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(ModaTheme.card.opacity(0.94))
-            HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(ModaTheme.card)
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(ModaTheme.accent.opacity(0.45), lineWidth: 1))
+            HStack(spacing: 3) {
                 ForEach([Color.red, .orange, .green], id: \.self) { color in
-                    Circle().fill(color).frame(width: 7, height: 7)
+                    Circle().fill(color.opacity(0.85)).frame(width: 5, height: 5)
                 }
             }
-            .padding(10)
+            .padding(6)
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(ModaTheme.accent)
+                .lineLimit(1)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, 7)
+                .padding(.top, 4)
         }
-        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+        .shadow(color: ModaTheme.ink.opacity(0.08), radius: 3, y: 1)
     }
 }
 
@@ -348,6 +372,7 @@ private struct StripDemo: View {
     let contents: StripContents
     let gap: CGFloat
     let portrait: Bool
+    let onRestoreDefaults: () -> Void
     @ViewState private var tile: Tile? = .wideLeft
     @ViewState private var zone: ZoneIndex?
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
@@ -369,49 +394,55 @@ private struct StripDemo: View {
         let geometry = contents.geometry(style: .demo, maxWidth: 540, portrait: portrait)
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         if contents.count > 0 {
-            ZStack(alignment: .top) {
-                Wallpaper()
-                GeometryReader { geo in
-                    let y = 24 + geometry.size.height
-                    let area = CGRect(x: 24, y: y, width: geo.size.width - 48, height: geo.size.height - y - 18)
-                    if let tile = selectedTile {
-                        mini(tile.name, frame: tile.frame(in: area, gap: gap / 3))
-                    } else if let selectedZone {
-                        let board = contents.boards[selectedZone.board]
-                        let item = board.zones[selectedZone.zone]
-                        let projection = board.projection(into: area, padding: gap / 3, gutter: gap / 3)
-                        mini(board.title, frame: projection.zone(item.frame))
-                    }
-                }
+            VStack(spacing: 8) {
                 DemoPalette(contents: contents, portrait: portrait, tile: selectedTile, zone: selectedZone) { next, index in
                     tile = next
                     zone = index
                 }
                 .frame(width: geometry.size.width, height: geometry.size.height)
-                .shadow(color: .black.opacity(0.16), radius: 7, y: 2)
-                .padding(.top, 12)
+
+                GeometryReader { geo in
+                    let area = CGRect(x: 0, y: 0, width: geo.size.width, height: geo.size.height)
+                    ZStack(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(ModaTheme.card.opacity(0.55))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(ModaTheme.line, lineWidth: 0.75))
+                        if let tile = selectedTile {
+                            mini(tile.name, frame: tile.frame(in: area, gap: gap / 4))
+                        } else if let selectedZone {
+                            let board = contents.boards[selectedZone.board]
+                            let item = board.zones[selectedZone.zone]
+                            let projection = board.projection(into: area, padding: max(2, gap / 4), gutter: max(2, gap / 4))
+                            mini(board.title, frame: projection.zone(item.frame))
+                        }
+                    }
+                }
+                .frame(height: 58)
             }
-            .frame(height: 246 + geometry.size.height)
-            .clipShape(shape)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: max(128, geometry.size.height + 84))
+            .background(ModaTheme.well, in: shape)
             .overlay(shape.strokeBorder(ModaTheme.line, lineWidth: 0.75))
         } else {
-            Wallpaper()
-                .frame(height: 280)
-                .overlay {
-                    Text(tr("当前屏幕无可用布局，请点「选择布局…」。", "No layouts for this display. Click Choose layouts…"))
-                        .font(.callout.weight(.medium))
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
-                }
-                .clipShape(shape)
-                .overlay(shape.strokeBorder(ModaTheme.line, lineWidth: 0.75))
+            ModaEmptyState(
+                symbol: "rectangle.topthird.inset.filled",
+                title: tr("顶部布局条为空", "Top layout strip is empty"),
+                message: tr("当前屏幕未启用任何预设或模板，恢复默认即可重新显示。", "No presets or templates are enabled for this display."),
+                actionTitle: tr("恢复默认", "Restore defaults"),
+                onAction: onRestoreDefaults
+            )
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
+            .background(ModaTheme.well, in: shape)
+            .overlay(shape.strokeBorder(ModaTheme.line, lineWidth: 0.75))
         }
     }
 
     private func mini(_ name: String, frame: CGRect) -> some View {
         MiniWindow(title: name)
-            .frame(width: frame.width, height: frame.height)
+            .frame(width: max(16, frame.width), height: max(16, frame.height))
             .position(x: frame.midX, y: frame.midY)
             .animation(reducedMotion ? nil : .easeOut(duration: 0.15), value: frame)
     }

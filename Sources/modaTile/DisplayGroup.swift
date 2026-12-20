@@ -175,13 +175,23 @@ struct DisplayGroup: Codable, Equatable, Identifiable, Sendable {
 
     static func canvasArea(_ screens: [Display]) -> CGRect? {
         guard screens.count >= 2 else { return nil }
-        // 仅取连续的公共条带，避免把错位屏幕之间的空白区当作可用桌面。
-        let frames = screens.map(\.workArea)
+        // Use full display frames (tolerance <= 2pt) to detect horizontal/vertical adjacency,
+        // then map/merge usable workAreas so menu bars or docks on stacked displays don't break adjacency.
+        let fullFrames = screens.map { $0.flipped($0.frame) }
+        let tolerance: CGFloat = 2
         for across in [true, false] {
-            let sorted = frames.sorted { across ? $0.minX < $1.minX : $0.minY < $1.minY }
-            guard zip(sorted, sorted.dropFirst()).allSatisfy({ across ? $0.maxX == $1.minX : $0.maxY == $1.minY }) else { continue }
-            var strip = sorted[0]
-            for rect in sorted.dropFirst() {
+            let paired = zip(screens, fullFrames).sorted {
+                across ? $0.1.minX < $1.1.minX : $0.1.minY < $1.1.minY
+            }
+            let adjacent = zip(paired, paired.dropFirst()).allSatisfy { lhs, rhs in
+                across
+                    ? abs(lhs.1.maxX - rhs.1.minX) <= tolerance
+                    : abs(lhs.1.maxY - rhs.1.minY) <= tolerance
+            }
+            guard adjacent else { continue }
+            let workAreas = paired.map { $0.0.workArea }
+            var strip = workAreas[0]
+            for rect in workAreas.dropFirst() {
                 let start = across ? max(strip.minY, rect.minY) : max(strip.minX, rect.minX)
                 let end = across ? min(strip.maxY, rect.maxY) : min(strip.maxX, rect.maxX)
                 guard end > start else { return nil }
