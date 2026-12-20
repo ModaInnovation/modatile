@@ -5,11 +5,61 @@ import ModaAppCore
 import ModaHotKey
 import ObjectiveC
 
-enum Action: String, CaseIterable, Codable, HotKeyAction {
-    case layout, undo, recall
+enum ShortcutGroup: String, CaseIterable {
+    case basic
+    case quartersAndDisplays
+    case panelsAndUndo
 
     var title: String {
         switch self {
+        case .basic: tr("基础分屏", "Basic tiling")
+        case .quartersAndDisplays: tr("四角与屏幕", "Quarters & displays")
+        case .panelsAndUndo: tr("面板与撤销", "Panels & undo")
+        }
+    }
+
+    var subtitle: String? {
+        switch self {
+        case .basic: tr("1.5 秒内连按左/右半屏可循环切换 1/2 → 2/3 → 1/3。", "Press left/right half repeatedly within 1.5s to cycle 1/2 → 2/3 → 1/3.")
+        case .quartersAndDisplays: nil
+        case .panelsAndUndo: tr("按 Esc 取消录制，按退格键清除当前快捷键。", "Press Esc to cancel recording, or Delete to clear a shortcut.")
+        }
+    }
+
+    var actions: [Action] {
+        switch self {
+        case .basic: [.leftHalf, .rightHalf, .topHalf, .bottomHalf, .fill, .center, .restore]
+        case .quartersAndDisplays: [.topLeft, .topRight, .bottomLeft, .bottomRight, .previousDisplay, .nextDisplay]
+        case .panelsAndUndo: [.layout, .recall, .undo]
+        }
+    }
+}
+
+enum Action: String, CaseIterable, Codable, HotKeyAction {
+    case leftHalf, rightHalf, topHalf, bottomHalf, fill, center, restore
+    case topLeft, topRight, bottomLeft, bottomRight, previousDisplay, nextDisplay
+    case layout, undo, recall
+
+    static let directActions: [Action] = [
+        .leftHalf, .rightHalf, .topHalf, .bottomHalf, .fill, .center, .restore,
+        .topLeft, .topRight, .bottomLeft, .bottomRight, .previousDisplay, .nextDisplay,
+    ]
+
+    var title: String {
+        switch self {
+        case .leftHalf: tr("左半屏（循环）", "Left half (cycle)")
+        case .rightHalf: tr("右半屏（循环）", "Right half (cycle)")
+        case .topHalf: tr("上半屏", "Top half")
+        case .bottomHalf: tr("下半屏", "Bottom half")
+        case .fill: tr("填满", "Fill")
+        case .center: tr("居中", "Center")
+        case .restore: tr("恢复原尺寸", "Restore size")
+        case .topLeft: tr("左上角", "Top left")
+        case .topRight: tr("右上角", "Top right")
+        case .bottomLeft: tr("左下角", "Bottom left")
+        case .bottomRight: tr("右下角", "Bottom right")
+        case .previousDisplay: tr("移至上一显示器", "Previous display")
+        case .nextDisplay: tr("移至下一显示器", "Next display")
         case .layout: tr("选择窗口布局", "Choose layout")
         case .undo: tr("撤销上次布局", "Undo last placement")
         case .recall: tr("回到这组", "Return to group")
@@ -18,6 +68,19 @@ enum Action: String, CaseIterable, Codable, HotKeyAction {
 
     var symbol: String {
         switch self {
+        case .leftHalf: "rectangle.lefthalf.filled"
+        case .rightHalf: "rectangle.righthalf.filled"
+        case .topHalf: "rectangle.tophalf.filled"
+        case .bottomHalf: "rectangle.bottomhalf.filled"
+        case .fill: "rectangle.inset.filled"
+        case .center: "rectangle.center.inset.filled"
+        case .restore: "arrow.uturn.left.square"
+        case .topLeft: "rectangle.inset.topleft.filled"
+        case .topRight: "rectangle.inset.topright.filled"
+        case .bottomLeft: "rectangle.inset.bottomleft.filled"
+        case .bottomRight: "rectangle.inset.bottomright.filled"
+        case .previousDisplay: "display.and.arrow.down"
+        case .nextDisplay: "display.and.arrow.down"
         case .layout: "rectangle.split.2x1"
         case .undo: "arrow.uturn.backward"
         case .recall: "rectangle.stack"
@@ -27,14 +90,26 @@ enum Action: String, CaseIterable, Codable, HotKeyAction {
     var defaultCombo: KeyCombo? { standard }
 
     var standard: KeyCombo {
-        let code: Int
-        let name: String
+        let base = UInt32(controlKey | optionKey)
+        let withCmd = UInt32(controlKey | optionKey | cmdKey)
         switch self {
-        case .layout: (code, name) = (kVK_ANSI_T, "T")
-        case .undo: (code, name) = (kVK_ANSI_Z, "Z")
-        case .recall: (code, name) = (kVK_ANSI_R, "R")
+        case .leftHalf: return KeyCombo(code: UInt32(kVK_LeftArrow), modifiers: base, name: "←")
+        case .rightHalf: return KeyCombo(code: UInt32(kVK_RightArrow), modifiers: base, name: "→")
+        case .topHalf: return KeyCombo(code: UInt32(kVK_UpArrow), modifiers: base, name: "↑")
+        case .bottomHalf: return KeyCombo(code: UInt32(kVK_DownArrow), modifiers: base, name: "↓")
+        case .fill: return KeyCombo(code: UInt32(kVK_Return), modifiers: base, name: "↩")
+        case .center: return KeyCombo(code: UInt32(kVK_ANSI_C), modifiers: base, name: "C")
+        case .restore: return KeyCombo(code: UInt32(kVK_Delete), modifiers: base, name: "⌫")
+        case .topLeft: return KeyCombo(code: UInt32(kVK_ANSI_U), modifiers: base, name: "U")
+        case .topRight: return KeyCombo(code: UInt32(kVK_ANSI_I), modifiers: base, name: "I")
+        case .bottomLeft: return KeyCombo(code: UInt32(kVK_ANSI_J), modifiers: base, name: "J")
+        case .bottomRight: return KeyCombo(code: UInt32(kVK_ANSI_K), modifiers: base, name: "K")
+        case .previousDisplay: return KeyCombo(code: UInt32(kVK_LeftArrow), modifiers: withCmd, name: "←")
+        case .nextDisplay: return KeyCombo(code: UInt32(kVK_RightArrow), modifiers: withCmd, name: "→")
+        case .layout: return KeyCombo(code: UInt32(kVK_ANSI_T), modifiers: base, name: "T")
+        case .undo: return KeyCombo(code: UInt32(kVK_ANSI_Z), modifiers: base, name: "Z")
+        case .recall: return KeyCombo(code: UInt32(kVK_ANSI_R), modifiers: base, name: "R")
         }
-        return KeyCombo(code: UInt32(code), modifiers: UInt32(controlKey | optionKey), name: name)
     }
 }
 
@@ -45,6 +120,7 @@ private nonisolated(unsafe) var recallFlagSubscriptionKey: UInt8 = 0
 extension HotKeyCenter where Action == modaTile.Action {
     static let modaTileSignature: OSType = 0x4d54_494c
     static let recallMigrationKey = "hasRecallShortcut"
+    static let directShortcutsMigrationKey = "hasDirectTilingShortcuts"
 
     static func makeModaTile(
         defaults: UserDefaults = .standard,
@@ -63,12 +139,21 @@ extension HotKeyCenter where Action == modaTile.Action {
                         saved[.recall] = combo
                     }
                 }
+                if !defaults.bool(forKey: directShortcutsMigrationKey) {
+                    for action in modaTile.Action.directActions {
+                        let combo = action.standard
+                        if saved[action] == nil, !saved.values.contains(where: { $0.id == combo.id }) {
+                            saved[action] = combo
+                        }
+                    }
+                }
             }
         )
         let subscription = center.$bindings
             .dropFirst()
             .sink { _ in
                 defaults.set(true, forKey: recallMigrationKey)
+                defaults.set(true, forKey: directShortcutsMigrationKey)
             }
         objc_setAssociatedObject(center, &recallFlagSubscriptionKey, subscription, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return center

@@ -49,7 +49,7 @@ struct StripSettings: View {
                 Button(tr("完成", "Done")) { presented = false }.buttonStyle(ActionStyle(prominent: true))
             }
         }.padding(16).frame(width: 400).background(ModaTheme.canvas).foregroundStyle(ModaTheme.ink).tint(ModaTheme.tint)
-            .preferredColorScheme(.light)
+            .modaAppearance()
     }
 
     private func presetButton(_ preset: LayoutPreset) -> some View {
@@ -68,7 +68,7 @@ struct StripSettings: View {
                 Text(preset.title).font(.system(size: 12, weight: .medium))
             }
             .frame(maxWidth: .infinity, minHeight: 74)
-            .background(enabled.wrappedValue ? ModaTheme.tint.opacity(0.06) : .white, in: RoundedRectangle(cornerRadius: 8))
+            .background(enabled.wrappedValue ? ModaTheme.tint.opacity(0.09) : ModaTheme.card, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(enabled.wrappedValue ? ModaTheme.tint.opacity(0.55) : ModaTheme.line))
             .overlay(alignment: .topTrailing) {
                 if enabled.wrappedValue {

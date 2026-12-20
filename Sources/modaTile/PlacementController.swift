@@ -38,6 +38,8 @@ final class PlacementController {
         var engaged = false
         var display: Display?
         var startedUnderPanel = false
+        var edgeTile: Tile?
+        var stripRequestedByHotZone = false
 
         init(start: CGPoint, original: Snapshot, allowPointerDrag: Bool) {
             self.start = start
@@ -61,12 +63,17 @@ final class PlacementController {
     private var lastCancellationWasDisplayChange = false
     private var applying = false
     private var history = PlacementHistory()
+    private var cycleState = TileCycleState()
     private var last: Placement? { history.last }
     var needsAccess: ((NSRunningApplication?) -> Void)?
     var layoutShortcut: (() -> String?)?
+    var undoShortcut: (() -> String?)?
     var gap: CGFloat = 10
     var trigger: Trigger = .automatic
-    var fillMode: FillMode = .icons
+    var edgeSnapEnabled = true
+    var alwaysShowStripOnDrag = false
+    var confirmMinSizeAdjustment = false
+    var fillMode: FillMode = .off
     var canUndo: Bool { !history.undo.isEmpty && !applying }
     var canRecall: Bool { !history.group.isEmpty && !applying }
     func groupStatus() async throws -> [GroupMemberStatus] {
@@ -149,6 +156,158 @@ final class PlacementController {
         current != generation && lastCancellationWasDisplayChange
     }
 
+    func performDirect(_ action: Action, for app: NSRunningApplication?) {
+        guard !applying else { return }
+        cancel()
+        guard let app, app.processIdentifier != getpid() else { report(WindowProblem.unavailable); return }
+        if action == .restore {
+            restoreOriginal(for: app)
+            return
+        }
+        if action == .previousDisplay || action == .nextDisplay {
+            moveDisplay(for: app, direction: action == .nextDisplay ? 1 : -1)
+            return
+        }
+        let current = generation
+        applying = true
+        Task { [self] in
+            defer { applying = false }
+            do {
+                let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+                let screens = Display.current()
+                guard current == generation, let screen = Display.containing(target.frame, in: screens) else { return }
+                let tile: Tile
+                switch action {
+                case .leftHalf:
+                    tile = cycleState.next(side: .left, windowKey: PlacementHistory.windowKey(for: target))
+                case .rightHalf:
+                    tile = cycleState.next(side: .right, windowKey: PlacementHistory.windowKey(for: target))
+                case .topHalf:
+                    cycleState.reset(); tile = .top
+                case .bottomHalf:
+                    cycleState.reset(); tile = .bottom
+                case .fill:
+                    cycleState.reset(); tile = .fill
+                case .center:
+                    cycleState.reset(); tile = .center
+                case .topLeft:
+                    cycleState.reset(); tile = .topLeft
+                case .topRight:
+                    cycleState.reset(); tile = .topRight
+                case .bottomLeft:
+                    cycleState.reset(); tile = .bottomLeft
+                case .bottomRight:
+                    cycleState.reset(); tile = .bottomRight
+                default:
+                    return
+                }
+                var result = try await windows.placeDirect(target, tile: tile, display: screen, gap: gap)
+                result.trackSource(in: screens)
+                let desired = tile.frame(in: screen.workArea, gap: gap)
+                if !result.after.matches(target.frame) {
+                    let preset = LayoutPreset.allCases.first { $0.tiles.contains(tile) }
+                    let board = preset.map { Board($0, on: screen, gap: gap) }
+                    history.record([result], as: .placement, continuing: board, zone: desired)
+                }
+                if !result.after.matches(desired, tolerance: 3) {
+                    showSmartFitHUD(on: screen)
+                }
+            } catch {
+                if current == generation { report(error, app: app) }
+            }
+        }
+    }
+
+    func applyQuickTile(_ tile: Tile, for app: NSRunningApplication?) {
+        guard !applying else { return }
+        cancel()
+        guard let app, app.processIdentifier != getpid() else { report(WindowProblem.unavailable); return }
+        let current = generation
+        applying = true
+        Task { [self] in
+            defer { applying = false }
+            do {
+                let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+                let screens = Display.current()
+                guard current == generation, let screen = Display.containing(target.frame, in: screens) else { return }
+                cycleState.reset()
+                var result = try await windows.placeDirect(target, tile: tile, display: screen, gap: gap)
+                result.trackSource(in: screens)
+                let desired = tile.frame(in: screen.workArea, gap: gap)
+                if !result.after.matches(target.frame) {
+                    history.record([result], as: .placement)
+                }
+                if !result.after.matches(desired, tolerance: 3) {
+                    showSmartFitHUD(on: screen)
+                }
+            } catch {
+                if current == generation { report(error, app: app) }
+            }
+        }
+    }
+
+    private func moveDisplay(for app: NSRunningApplication, direction: Int) {
+        let current = generation
+        applying = true
+        Task { [self] in
+            defer { applying = false }
+            do {
+                let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+                let screens = Display.current()
+                guard current == generation, let source = Display.containing(target.frame, in: screens) else { return }
+                guard let destination = Display.adjacent(to: source, in: screens, direction: direction) else {
+                    feedback.show(tr("当前仅连接一个显示器。", "Only one display is connected."), on: source)
+                    return
+                }
+                cycleState.reset()
+                var result = try await windows.moveToDisplay(target, from: source, to: destination, gap: gap)
+                result.trackSource(in: screens)
+                if !result.after.matches(target.frame) {
+                    history.record([result], as: .placement)
+                }
+            } catch {
+                if current == generation { report(error, app: app) }
+            }
+        }
+    }
+
+    func restoreOriginal(for app: NSRunningApplication?) {
+        guard !applying else { return }
+        cancel()
+        guard let app, app.processIdentifier != getpid() else { report(WindowProblem.unavailable); return }
+        let current = generation
+        applying = true
+        Task { [self] in
+            defer { applying = false }
+            do {
+                let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+                guard current == generation else { return }
+                let key = PlacementHistory.windowKey(for: target)
+                guard let original = history.originalFrame(for: key) else {
+                    feedback.show(tr("这扇窗口没有已保存的原始尺寸。", "No saved original size for this window."), on: Display.containing(target.frame, in: Display.current()))
+                    return
+                }
+                let restoreSnapshot = Snapshot(window: target.window, frame: original, desktopID: target.desktopID)
+                try await windows.restore(restoreSnapshot)
+                history.clearOriginalFrame(for: key)
+                cycleState.reset()
+            } catch {
+                if current == generation { report(error, app: app) }
+            }
+        }
+    }
+
+    private func showSmartFitHUD(on screen: Display?) {
+        let hint = undoShortcut?().map { " · \($0) " + tr("撤销", "to undo") } ?? ""
+        feedback.show(
+            tr("已贴合最小宽度\(hint)", "Fitted to minimum size\(hint)"),
+            on: screen,
+            tone: .info,
+            actionTitle: canUndo ? tr("撤销", "Undo") : nil,
+            action: canUndo ? { [weak self] in self?.undo() } : nil
+        )
+    }
+
     private func report(_ error: Error, on display: Display? = nil, app: NSRunningApplication? = nil, drag: Bool = false) {
         if let problem = error as? WindowProblem, problem == .permission { needsAccess?(app); return }
         var message = error.localizedDescription
@@ -228,6 +387,7 @@ final class PlacementController {
                       let picker = FillPicker(board: continuation.board, initial: continuation.index, first: first,
                                               list: list, screens: screens, desktop: DesktopWindow.current()) else { return }
                 picker.shortcut = layoutShortcut?()
+                picker.singleClickApply = true
                 picker.cancel = { [weak self] in self?.cancel() }
                 picker.expand = { [weak self, weak picker] in
                     guard let picker else { return }
@@ -463,11 +623,50 @@ final class PlacementController {
         guard !drag.checking else { return }
         let screens = Display.current()
         guard let screen = screens.first(where: { $0.frame.contains(point) }) else { return }
+        let useLegacyImmediateStrip = alwaysShowStripOnDrag || trigger != .automatic
         if drag.engaged && drag.display == screen {
-            guard panel.isVisible else { return }
-            if drag.startedUnderPanel && panel.frame.contains(point) { return }
-            drag.startedUnderPanel = false
-            panel.track(point)
+            if panel.isVisible {
+                if drag.startedUnderPanel && panel.frame.contains(point) { return }
+                drag.startedUnderPanel = false
+                if !useLegacyImmediateStrip && !panel.frame.contains(point) && point.y < panel.frame.minY - 48 {
+                    panel.dismiss()
+                    drag.stripRequestedByHotZone = false
+                    drag.edgeTile = nil
+                } else {
+                    panel.track(point)
+                    return
+                }
+            }
+        }
+        if !useLegacyImmediateStrip && drag.engaged {
+            let contents = templates.strip(on: screen, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
+            let stripWidth = contents.geometry(style: .drag, maxWidth: screen.visible.width - 12, portrait: screen.visible.height > screen.visible.width).width
+            if let hit = EdgeSnapDetector.zone(for: point, in: screen, stripWidth: stripWidth, hasStripContents: contents.count > 0) {
+                switch hit {
+                case .stripDock:
+                    drag.edgeTile = nil
+                    drag.stripRequestedByHotZone = true
+                    if !panel.isVisible || panel.screenInfo != screen {
+                        let suggestion = last.flatMap { $0.tile.pair }
+                        _ = panel.present(on: screen, near: point, dragging: true, gap: gap, suggestion: suggestion)
+                        drag.startedUnderPanel = false
+                    }
+                    panel.track(point)
+                case .tile(let tile):
+                    if edgeSnapEnabled {
+                        if panel.isVisible { panel.dismiss() }
+                        drag.stripRequestedByHotZone = false
+                        drag.edgeTile = tile
+                        panel.showEdgePreview(tile, on: screen, gap: gap)
+                    } else {
+                        drag.edgeTile = nil
+                        panel.hideEdgePreview()
+                    }
+                }
+            } else {
+                drag.edgeTile = nil
+                panel.hideEdgePreview()
+            }
             return
         }
         if panel.screenInfo != screen { panel.dismiss() }
@@ -493,18 +692,21 @@ final class PlacementController {
                   NSEvent.pressedMouseButtons & 1 != 0, screen.frame.contains(NSEvent.mouseLocation) else { return }
             drag.engaged = true
             drag.display = screen
-            guard panel.present(on: screen, near: point, dragging: true, gap: gap, suggestion: suggestion) else {
-                drag.startedUnderPanel = false
-                return
+            if useLegacyImmediateStrip {
+                guard panel.present(on: screen, near: point, dragging: true, gap: gap, suggestion: suggestion) else {
+                    drag.startedUnderPanel = false
+                    return
+                }
+                // 起拖点本身位于布局条下方时，先离开再进入，避免普通移窗误吸附。
+                let start = CGPoint(x: drag.start.x, y: screen.primaryTop - drag.start.y)
+                drag.startedUnderPanel = trigger == .automatic && panel.frame.contains(start) && panel.frame.contains(NSEvent.mouseLocation)
+                if !drag.startedUnderPanel { panel.track(NSEvent.mouseLocation) }
             }
-            // 起拖点本身位于布局条下方时，先离开再进入，避免普通移窗误吸附。
-            let start = CGPoint(x: drag.start.x, y: screen.primaryTop - drag.start.y)
-            drag.startedUnderPanel = trigger == .automatic && panel.frame.contains(start) && panel.frame.contains(NSEvent.mouseLocation)
-            if !drag.startedUnderPanel { panel.track(NSEvent.mouseLocation) }
             if escapeMonitor == nil {
                 escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
                     guard event.keyCode == 53, let self, self.drag?.engaged == true else { return }
                     self.drag?.cancelled = true
+                    self.drag?.edgeTile = nil
                     self.panel.dismiss()
                 }
             }
@@ -516,6 +718,12 @@ final class PlacementController {
         if drag.cancelled {
             cancel()
             restore(drag.original)
+            return
+        }
+        if let edgeTile = drag.edgeTile, let screen = drag.display, drag.engaged, trigger.held(flags) {
+            let pair = last?.tile.pair == edgeTile ? last : nil
+            cancel()
+            apply(drag.original, tile: edgeTile, screen: screen, afterDrag: true, pair: pair)
             return
         }
         guard drag.engaged, !drag.startedUnderPanel, trigger.held(flags), let screen = panel.screenInfo,
@@ -548,10 +756,8 @@ final class PlacementController {
             guard let current = await windows.frame(of: original.window),
                   !current.matches(original.frame, tolerance: 1),
                   generation == expectedGeneration else { return }
-            let screens = Display.current()
-            guard let display = Display.containing(current, in: screens) else { return }
-            history.record([Placement(before: original, after: current, display: display, tile: .fill,
-                                     desktopID: original.desktopID)], as: .placement)
+            // 普通自由拖拽不污染布局撤销栈。
+            history.recordFreeDrag(windowKey: PlacementHistory.windowKey(for: original))
         }
     }
 
@@ -566,28 +772,52 @@ final class PlacementController {
             let screens = Display.current()
             guard generation == current, screens.containsDisplay(screen, sameGeometry: true) else { return }
             do {
-                var result = try await windows.place(target, tile: tile, display: screen, gap: gap, pairedWith: pair, afterDrag: afterDrag)
-                result.trackSource(in: screens)
-                if current != generation {
-                    guard wasCancelledByDisplayChange(current) else { return }
-                    if !result.after.matches(target.frame) { history.record([result], as: .placement) }
-                    return
-                }
-                let desired = tile.frame(in: screen.workArea, gap: gap)
-                if !result.after.matches(target.frame) {
-                    let preset = LayoutPreset.allCases.first { $0.tiles.contains(tile) }
-                    let board = preset.map { Board($0, on: screen, gap: gap) }
-                    history.record([result], as: .placement, continuing: board, zone: desired)
-                    if current == generation { suggestWindows() }
-                }
-                if !result.after.matches(desired, tolerance: 3) {
-                    feedback.show(tr("已按这个 App 支持的尺寸放置。", "Adjusted to the size allowed by this app."), on: screen)
+                let outcome = try await windows.place(
+                    target, tile: tile, display: screen, gap: gap,
+                    pairedWith: pair, afterDrag: afterDrag, smartFit: !confirmMinSizeAdjustment
+                )
+                switch outcome {
+                case .smartFitted(let placed):
+                    if current != generation {
+                        guard wasCancelledByDisplayChange(current) else { return }
+                        history.record(placed, as: .placement)
+                        return
+                    }
+                    history.record(placed, as: .placement)
+                    showSmartFitHUD(on: screen)
+                case .placed(var result):
+                    result.trackSource(in: screens)
+                    if current != generation {
+                        guard wasCancelledByDisplayChange(current) else { return }
+                        if !result.after.matches(target.frame) { history.record([result], as: .placement) }
+                        return
+                    }
+                    let desired = tile.frame(in: screen.workArea, gap: gap)
+                    if !result.after.matches(target.frame) {
+                        let preset = LayoutPreset.allCases.first { $0.tiles.contains(tile) }
+                        let board = preset.map { Board($0, on: screen, gap: gap) }
+                        history.record([result], as: .placement, continuing: board, zone: desired)
+                        if current == generation { suggestWindows() }
+                    }
+                    if !result.after.matches(desired, tolerance: 3) {
+                        showSmartFitHUD(on: screen)
+                    }
                 }
             } catch let request as Adjustment {
                 if current == generation {
-                    feedback.orderOut(nil)
-                    panel.onAdjust = { [weak self] in self?.adjust($0) }
-                    panel.ask(request)
+                    if confirmMinSizeAdjustment {
+                        feedback.orderOut(nil)
+                        panel.onAdjust = { [weak self] in self?.adjust($0) }
+                        panel.ask(request)
+                    } else {
+                        do {
+                            let placed = try await windows.apply(request)
+                            history.record(placed, as: .placement)
+                            showSmartFitHUD(on: screen)
+                        } catch {
+                            report(error, on: screen, drag: afterDrag)
+                        }
+                    }
                 }
             } catch { if current == generation { report(error, on: screen, drag: afterDrag) } }
         }

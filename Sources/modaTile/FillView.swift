@@ -53,9 +53,10 @@ struct FillView: View {
             }
         }
         .padding(14).foregroundStyle(ModaTheme.ink)
-        .background(ModaTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(ModaTheme.line))
-        .preferredColorScheme(.light)
+        .background {
+            ModaVisualEffectView(material: .popover, blendingMode: .behindWindow, state: .active, cornerRadius: 16)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(ModaTheme.line))
         .task {
             guard showPreviews, ScreenCaptureAccess.preflight(),
                   let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
@@ -66,12 +67,12 @@ struct FillView: View {
     }
 
     private var hint: String {
-        if picker.complete { return tr("回车应用　Esc 取消", "Return to apply    Esc to cancel") }
+        if picker.complete { return tr("回车应用  Esc 取消", "Return to apply  Esc to cancel") }
         if !picker.interactive, let shortcut = picker.shortcut {
-            return tr("点选窗口，或按 \(shortcut) 用键盘选择", "Click a window or press \(shortcut) to use the keyboard")
+            return tr("点选窗口直接填入，或按 \(shortcut) 用键盘选择", "Click a window to place immediately, or press \(shortcut) for keyboard")
         }
-        if !picker.interactive { return tr("点选窗口，确认后移动", "Pick windows, then apply to move them") }
-        return tr("← → 选区　↑ ↓ 选窗　空格分配", "← → Zone    ↑ ↓ Window    Space to assign")
+        if !picker.interactive { return tr("点选窗口直接放入此区域", "Click a window to place it here") }
+        return tr("← → 选区  ↑ ↓ 选窗  空格分配", "← → Zone  ↑ ↓ Window  Space to assign")
     }
 
     private var destination: String {
@@ -149,7 +150,7 @@ struct FillView: View {
         let fits = item.fits(picker.zone)
         let highlighted = hovered == index || (hovered == nil && picker.interactive && picker.cursor == index)
         let window = item.snapshot.desktopID.flatMap { windows[$0] }
-        return Button { picker.choose(index) } label: {
+        return Button { picker.choose(index, applyImmediately: picker.singleClickApply) } label: {
             HStack(spacing: 10) {
                 WindowPreview(item: item, app: app, window: window)
                 VStack(alignment: .leading, spacing: 2) {

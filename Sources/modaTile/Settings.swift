@@ -35,7 +35,7 @@ enum SettingsPage: String, CaseIterable, Hashable {
         switch self {
         case .layouts: tr("配置拖动触发、空位候选与窗口间距。", "Configure drag triggers, open zone suggestions, and spacing.")
         case .custom: tr("编辑多区域布局模板与多显示器组合。", "Edit custom zone templates and multi-display groups.")
-        case .shortcuts: tr("为布局选择、撤销与回组设置全局快捷键。", "Set global shortcuts for choosing layouts, undoing, and returning to groups.")
+        case .shortcuts: tr("直达分屏热键、四角与跨屏快捷键及面板撤销。", "Set direct tiling hotkeys, quarter and display actions, and panel shortcuts.")
         case .general: nil
         case .updates: nil
         }
@@ -109,6 +109,7 @@ struct SettingsView: View {
             }
         }
         .onChange(of: app.page) { app.shortcuts.cancelRecording() }
+        .modaAppearance()
     }
 }
 
@@ -144,6 +145,18 @@ private struct LayoutsPreferences: View {
                 onAction: { app.requestAccess() },
                 onRefresh: app.access == .full ? nil : { app.refresh() }
             )
+            ModaSettingsDivider()
+            ModaSettingRow(tr("边缘与四角吸附", "Edge & corner snapping"), "rectangle.dashed", detail: tr("拖拽至左/右边缘半屏、四角四分屏、顶边中段滑出布局条。", "Drag to side edges for halves, corners for quarters, or top center for the strip.")) {
+                Toggle(tr("边缘与四角吸附", "Edge & corner snapping"), isOn: $app.edgeSnapEnabled)
+                    .labelsHidden()
+                    .accessibilityLabel(tr("边缘与四角吸附", "Edge & corner snapping"))
+            }
+            ModaSettingsDivider()
+            ModaSettingRow(tr("总是显示顶部布局条", "Always show top strip on drag"), "dock.arrow.up.rectangle", detail: tr("旧模式：拖动标题栏时立即弹出顶部布局条。", "Legacy mode: show the top layout strip immediately when dragging a title bar.")) {
+                Toggle(tr("总是显示顶部布局条", "Always show top strip on drag"), isOn: $app.alwaysShowStripOnDrag)
+                    .labelsHidden()
+                    .accessibilityLabel(tr("总是显示顶部布局条", "Always show top strip on drag"))
+            }
             ModaSettingsDivider()
             ModaSettingRow(tr("拖动时显示布局", "Show layouts while dragging"), "cursorarrow.motionlines") {
                 HStack(spacing: 8) {
@@ -184,6 +197,12 @@ private struct LayoutsPreferences: View {
                 }
                 .padding(.leading, 35)
                 .padding(.bottom, 12)
+            }
+            ModaSettingsDivider()
+            ModaSettingRow(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"), "exclamationmark.bubble", detail: tr("默认静默贴合可用空间并轻提示；开启后弹出确认框。", "Silently fits available space with a toast by default.")) {
+                Toggle(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"), isOn: $app.confirmMinSizeAdjustment)
+                    .labelsHidden()
+                    .accessibilityLabel(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"))
             }
             ModaSettingsDivider()
             ModaSettingRow(tr("窗口间距", "Window spacing"), "rectangle.split.2x1") {
@@ -233,13 +252,12 @@ private struct ShortcutPreferences: View {
     @ObservedObject var keys: Shortcuts
 
     var body: some View {
-        ModaSettingsSection(
-            tr("全局快捷键", "Global Shortcuts"),
-            subtitle: tr("按 Esc 取消录制，按退格键清除当前快捷键。", "Press Esc to cancel recording, or Delete to clear a shortcut.")
-        ) {
-            ForEach(Array(Action.allCases.enumerated()), id: \.element) { index, action in
-                if index > 0 { ModaSettingsDivider() }
-                ModaHotKeyRow(action: action, symbol: action.symbol, center: keys)
+        ForEach(ShortcutGroup.allCases, id: \.self) { group in
+            ModaSettingsSection(group.title, subtitle: group.subtitle) {
+                ForEach(Array(group.actions.enumerated()), id: \.element) { index, action in
+                    if index > 0 { ModaSettingsDivider() }
+                    ModaHotKeyRow(action: action, symbol: action.symbol, center: keys)
+                }
             }
         }
 
@@ -267,50 +285,13 @@ private struct GeneralPreferences: View {
 
     var body: some View {
         ModaSettingsSection(tr("启动")) {
-            ModaSettingRow(
-                tr("登录时启动"),
-                "power",
-                detail: loginItem.requiresApproval ? tr("请在系统设置中批准登录项。") : nil
-            ) {
-                if loginItem.requiresApproval {
-                    Button(tr("前往批准"), action: loginItem.openSystemSettings)
-                        .buttonStyle(.link)
-                        .foregroundStyle(ModaTheme.accent)
-                }
-                Toggle(
-                    tr("登录时启动"),
-                    isOn: Binding(
-                        get: { loginItem.isEnabled },
-                        set: { enabled in
-                            loginItem.setEnabled(enabled)
-                            if loginItem.requiresApproval {
-                                loginItem.openSystemSettings()
-                            }
-                        }
-                    )
-                )
-                .labelsHidden()
-            }
-            if let error = loginItem.lastError, !error.isEmpty {
-                Text("\(tr("请将应用放入「应用程序」后重试。")) \(error)")
-                    .font(.system(size: 12))
-                    .foregroundStyle(ModaTheme.danger)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 35)
-                    .padding(.bottom, 12)
-            }
+            ModaLoginItemRow(controller: loginItem, locale: appLocale, symbol: "power")
         }
 
         ModaSettingsSection(tr("界面")) {
-            ModaSettingRow(tr("语言"), "globe") {
-                Picker(tr("语言"), selection: $appLocale.preference) {
-                    Text(tr("跟随系统")).tag(ModaLanguage.system)
-                    Text(verbatim: "简体中文").tag(ModaLanguage.chinese)
-                    Text(verbatim: "English").tag(ModaLanguage.english)
-                }
-                .labelsHidden()
-                .fixedSize()
-            }
+            ModaAppearanceRow(locale: appLocale, symbol: "circle.lefthalf.filled")
+            ModaSettingsDivider()
+            ModaLanguageRow(locale: appLocale, symbol: "globe")
         }
 
         ModaDiagnosticsSection(
@@ -346,7 +327,7 @@ private struct MiniWindow: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(0.94))
+            RoundedRectangle(cornerRadius: 9, style: .continuous).fill(ModaTheme.card.opacity(0.94))
             HStack(spacing: 4) {
                 ForEach([Color.red, .orange, .green], id: \.self) { color in
                     Circle().fill(color).frame(width: 7, height: 7)

@@ -24,25 +24,72 @@ extension Placement {
 struct PlacementHistory {
     enum Kind { case placement, layout, comparison }
 
-    private(set) var undo = [Placement]()
+    static let maxUndoDepth = 10
+
+    struct UndoEntry {
+        var placements: [Placement]
+        var kind: Kind
+    }
+
+    private(set) var undoStack = [UndoEntry]()
+    private(set) var originalFrames = [String: CGRect]()
     private(set) var group = [Placement]()
-    private var kind = Kind.placement
-    var comparing: Bool { kind == .comparison }
-    var last: Placement? { kind == .placement && undo.count == 1 ? undo.first : nil }
+    var undo: [Placement] { undoStack.last?.placements ?? [] }
+    var comparing: Bool { undoStack.last?.kind == .comparison }
+    var last: Placement? {
+        guard let top = undoStack.last, top.kind == .placement, top.placements.count == 1 else { return nil }
+        return top.placements.first
+    }
     var needsMain = false
     private(set) var continuation: (board: Board, index: Int)?
 
-    mutating func record(_ placements: [Placement], as kind: Kind, continuing board: Board? = nil, zone: CGRect? = nil) {
-        undo = placements
-        self.kind = kind
+    static func windowKey(for snapshot: Snapshot) -> String {
+        if let id = snapshot.desktopID { return "cg:\(id)" }
+        return "ax:\(snapshot.window.pid):\(CFHash(snapshot.window.element))"
+    }
+
+    func originalFrame(for key: String) -> CGRect? {
+        originalFrames[key]
+    }
+
+    mutating func clearOriginalFrame(for key: String) {
+        originalFrames.removeValue(forKey: key)
+    }
+
+    // 普通自由拖拽严禁污染布局撤销栈；同时清除旧原始尺寸，让下次贴边重新记住当前自由态。
+    mutating func recordFreeDrag(windowKey: String) {
+        originalFrames.removeValue(forKey: windowKey)
         continuation = nil
+    }
+
+    mutating func record(_ placements: [Placement], as kind: Kind, continuing board: Board? = nil, zone: CGRect? = nil) {
+        guard !placements.isEmpty else { return }
+        // 仅在窗口从自由态首次贴边时记录原始尺寸。
+        for item in placements {
+            let key = Self.windowKey(for: item.before)
+            if originalFrames[key] == nil {
+                originalFrames[key] = item.before.frame
+            }
+            if let afterID = item.desktopID {
+                let afterKey = "cg:\(afterID)"
+                if originalFrames[afterKey] == nil {
+                    originalFrames[afterKey] = originalFrames[key] ?? item.before.frame
+                }
+            }
+        }
+        var resolvedKind = kind
         if kind != .placement, placements.count > 1 {
             // 多窗分配按候选顺序提交。原主窗被移除时，只记录实际参与的窗口。
             group = placements
             needsMain = false
         } else {
-            self.kind = .placement
+            resolvedKind = .placement
         }
+        undoStack.append(UndoEntry(placements: placements, kind: resolvedKind))
+        if undoStack.count > Self.maxUndoDepth {
+            undoStack.removeFirst(undoStack.count - Self.maxUndoDepth)
+        }
+        continuation = nil
         if let last, last.desktopID != nil, let board, board.zones.count > 1,
            let index = board.zones.firstIndex(where: { $0.display == last.display && $0.frame == zone }) {
             continuation = (board, index)
@@ -50,17 +97,31 @@ struct PlacementHistory {
     }
 
     mutating func finishUndo(failures: [Int: WindowProblem] = [:]) {
-        if kind != .placement, failures.isEmpty {
+        guard let top = undoStack.popLast() else {
+            continuation = nil
+            return
+        }
+        if top.kind != .placement, failures.isEmpty {
             group.removeAll()
             needsMain = false
         }
         // 只重试暂时缺屏、失去权限或当前不在桌面的窗口。已恢复和手动挪过的窗口都退出撤销记录。
-        undo = undo.indices.compactMap { index in
+        let remaining = top.placements.indices.compactMap { index -> Placement? in
             guard let problem = failures[index],
                   problem == .offSpace || problem == .displayMissing || problem == .permission else { return nil }
-            return undo[index]
+            return top.placements[index]
         }
-        if undo.isEmpty { kind = .placement }
+        if !remaining.isEmpty {
+            undoStack.append(UndoEntry(placements: remaining, kind: top.kind))
+        } else {
+            for item in top.placements {
+                let key = Self.windowKey(for: item.before)
+                originalFrames.removeValue(forKey: key)
+                if let id = item.desktopID {
+                    originalFrames.removeValue(forKey: "cg:\(id)")
+                }
+            }
+        }
         continuation = nil
     }
 

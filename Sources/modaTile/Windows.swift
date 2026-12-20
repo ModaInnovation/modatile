@@ -219,71 +219,71 @@ actor WindowService {
         measurements.append((snapshot.window, size, actual.size))
     }
 
-    func suggestion(_ last: Placement?, for target: Snapshot, on display: Display, gap: CGFloat) -> Tile? {
+    func suggestion(_ last: Placement?, for target: Snapshot, on display: Display, gap: CGFloat) async -> Tile? {
         guard let last, last.display.hasSameIdentity(as: display), last.before.window != target.window,
               let tile = last.tile.pair, let current = last.before.window.element.frame,
               current.matches(last.after), tile.fits(beside: current, in: display.workArea, gap: gap),
-              isVisible(last.before.window, frame: current) else { return nil }
+              await isVisible(last.before.window, frame: current) else { return nil }
         let zone = tile.frame(in: display.workArea, gap: gap)
         guard let measured = measurements.first(where: { $0.window == target.window }),
               measured.accepted.width <= zone.width, measured.accepted.height <= zone.height else { return nil }
         return tile
     }
 
-    func isVisible(_ window: WindowRef, frame: CGRect, id: CGWindowID? = nil) -> Bool {
+    func isVisible(_ window: WindowRef, frame: CGRect, id: CGWindowID? = nil) async -> Bool {
         // AX 写入响应会早于窗口服务器提交下一帧。仅在两边不同步时复查。
         for attempt in 0...4 {
             if DesktopWindow.current().contains(where: { ($0.id == id || id == nil) && $0.matches(window, frame: frame) }) {
                 return true
             }
             guard attempt < 4, window.element.frame?.matches(frame) == true else { break }
-            Thread.sleep(forTimeInterval: 0.012)
+            try? await Task.sleep(for: .milliseconds(12))
         }
         return false
     }
 
-    private func write(_ element: AXUIElement, frame: CGRect) -> CGRect? {
+    private func write(_ element: AXUIElement, frame: CGRect) async -> CGRect? {
         // 跨屏时先缩小以便移入小屏，再按目标屏幕约束重设尺寸。部分 App 会异步提交位置，
         // 位置落地后最多补写一次尺寸，避免反复写入造成窗口二次移动卡顿。
         guard var actual = element.frame else { return nil }
-        func waitForFrame() -> Bool {
-            Thread.sleep(forTimeInterval: 0.012)
+        func waitForFrame() async -> Bool {
+            try? await Task.sleep(for: .milliseconds(12))
             guard let next = element.frame else { return false }
             actual = next
             return true
         }
         if !actual.size.matches(frame.size, tolerance: 1) {
-            guard element.resize(frame.size), waitForFrame() else { return actual }
+            guard element.resize(frame.size), await waitForFrame() else { return actual }
         }
         if !actual.origin.matches(frame.origin, tolerance: 1) {
-            guard element.position(frame.origin), waitForFrame() else { return actual }
+            guard element.position(frame.origin), await waitForFrame() else { return actual }
         }
         if !actual.size.matches(frame.size, tolerance: 1) {
-            guard element.resize(frame.size), waitForFrame() else { return actual }
+            guard element.resize(frame.size), await waitForFrame() else { return actual }
         }
         if !actual.origin.matches(frame.origin, tolerance: 1) {
-            guard element.position(frame.origin), waitForFrame() else { return actual }
+            guard element.position(frame.origin), await waitForFrame() else { return actual }
         }
         if !actual.size.matches(frame.size, tolerance: 1) {
-            guard element.resize(frame.size), waitForFrame() else { return actual }
+            guard element.resize(frame.size), await waitForFrame() else { return actual }
         }
         return actual
     }
 
-    func restore(_ original: Snapshot, ifUnchanged expected: CGRect? = nil) throws {
+    func restore(_ original: Snapshot, ifUnchanged expected: CGRect? = nil) async throws {
         let element = original.window.element
         try check(element)
         guard let current = element.frame else { throw WindowProblem.unavailable }
         if let expected, !current.matches(expected) { throw WindowProblem.changed }
         if current.matches(original.frame, tolerance: 0) { return }
-        guard let actual = write(element, frame: original.frame), actual.matches(original.frame, tolerance: 2) else {
+        guard let actual = await write(element, frame: original.frame), actual.matches(original.frame, tolerance: 2) else {
             throw WindowProblem.restore
         }
     }
 
-    private func move(_ snapshot: Snapshot, to target: CGRect, tile: Tile, display: Display, within area: CGRect? = nil) throws -> Placement {
+    private func move(_ snapshot: Snapshot, to target: CGRect, tile: Tile, display: Display, within area: CGRect? = nil) async throws -> Placement {
         let element = snapshot.window.element
-        guard var actual = write(element, frame: target) else { throw WindowProblem.failed }
+        guard var actual = await write(element, frame: target) else { throw WindowProblem.failed }
         if !actual.matches(target, tolerance: 0) {
             // 终端常按字符对齐，部分 App 还限制最小宽度。优先保留用户选中的边。
             let origin = Self.alignedOrigin(size: actual.size, target: target, tile: tile, area: area ?? display.workArea)
@@ -298,49 +298,103 @@ actor WindowService {
         return Placement(before: snapshot, after: actual, display: display, tile: tile, desktopID: snapshot.desktopID)
     }
 
+    func moveToDisplay(_ snapshot: Snapshot, from source: Display, to target: Display, gap: CGFloat) async throws -> Placement {
+        try check(snapshot.window.element)
+        let destination = Display.movedFrame(snapshot.frame, from: source, to: target, gap: gap)
+        let result = try await move(snapshot, to: destination, tile: .center, display: target)
+        if result.desktopID == nil, let identified = await identify([result]).first { return identified }
+        return result
+    }
+
     func adjustment(_ first: Snapshot, _ second: Snapshot, tile: Tile, display: Display, gap: CGFloat) throws -> Adjustment {
         guard let split = Split.plan(tile: tile, area: display.workArea, gap: gap,
                                      first: minimum(first), second: minimum(second)) else { throw WindowProblem.overlap }
         return Adjustment(first: first, second: second, display: display, gap: gap, split: split)
     }
 
+    enum PlaceOutcome: Sendable {
+        case placed(Placement)
+        case smartFitted([Placement])
+    }
+
     func place(_ snapshot: Snapshot, tile: Tile, display: Display, gap: CGFloat,
-               pairedWith previous: Placement?, afterDrag: Bool = false) throws -> Placement {
+               pairedWith previous: Placement?, afterDrag: Bool = false, smartFit: Bool = false) async throws -> PlaceOutcome {
         try check(snapshot.window.element)
         guard afterDrag || snapshot.window.element.frame?.matches(snapshot.frame) == true else { throw WindowProblem.changed }
-        if !afterDrag, snapshot.desktopID != nil { try validate(snapshot) }
+        if !afterDrag, snapshot.desktopID != nil { try await validate(snapshot) }
+        // 若已知最小尺寸会导致与相邻窗口冲突，Smart Fit 模式下直接按可用空间落位，避免先移动再弹回。
+        if smartFit, let previous, previous.display.hasSameIdentity(as: display), previous.tile.pair == tile,
+           previous.before.window != snapshot.window, let occupied = previous.before.window.element.frame,
+           occupied.matches(previous.after),
+           await isVisible(previous.before.window, frame: occupied) {
+            let knownMin = minimum(snapshot)
+            let target = tile.frame(in: display.workArea, gap: gap)
+            let projected = CGRect(
+                origin: target.origin,
+                size: CGSize(width: max(target.width, knownMin.width), height: max(target.height, knownMin.height))
+            )
+            if !tile.preservesGap(between: projected, and: occupied, gap: gap) {
+                let first = Snapshot(window: previous.before.window, frame: occupied)
+                let request = try adjustment(first, snapshot, tile: previous.tile, display: display, gap: gap)
+                return .smartFitted(try await apply(request))
+            }
+        }
         let target = tile.frame(in: display.workArea, gap: gap)
         do {
-            let result = try move(snapshot, to: target, tile: tile, display: display)
+            let result = try await move(snapshot, to: target, tile: tile, display: display)
             if let previous, previous.display.hasSameIdentity(as: display), previous.tile.pair == tile,
                previous.before.window != snapshot.window, let occupied = previous.before.window.element.frame,
                occupied.matches(previous.after), !tile.preservesGap(between: result.after, and: occupied, gap: gap),
-               isVisible(previous.before.window, frame: occupied) {
+               await isVisible(previous.before.window, frame: occupied) {
                 let first = Snapshot(window: previous.before.window, frame: occupied)
-                throw try adjustment(first, snapshot, tile: previous.tile, display: display, gap: gap)
+                let request = try adjustment(first, snapshot, tile: previous.tile, display: display, gap: gap)
+                if smartFit {
+                    // 就地按 Split 计划直接贴合，不再先弹回原位；撤销记录保留 second 初始位置。
+                    var a = try await move(first, to: request.split.first, tile: request.split.tile, display: display)
+                    a.desktopID = previous.desktopID
+                    do {
+                        var b = try await move(snapshot, to: request.split.second, tile: tile, display: display)
+                        b.desktopID = snapshot.desktopID
+                        return .smartFitted(await identify([a, b]))
+                    } catch {
+                        try? await restore(first, ifUnchanged: a.after)
+                        throw error
+                    }
+                }
+                throw request
             }
-            if result.desktopID == nil, let identified = identify([result]).first { return identified }
-            return result
+            if result.desktopID == nil, let identified = await identify([result]).first { return .placed(identified) }
+            return .placed(result)
         } catch {
-            try restore(snapshot)
+            try await restore(snapshot)
             throw error
         }
     }
 
-    func validate(_ snapshot: Snapshot, id: CGWindowID? = nil) throws {
+    func placeDirect(_ snapshot: Snapshot, tile: Tile, display: Display, gap: CGFloat, afterDrag: Bool = false) async throws -> Placement {
+        try check(snapshot.window.element)
+        guard afterDrag || snapshot.window.element.frame?.matches(snapshot.frame) == true else { throw WindowProblem.changed }
+        if !afterDrag, snapshot.desktopID != nil { try await validate(snapshot) }
+        let target = tile.frame(in: display.workArea, gap: gap)
+        let result = try await move(snapshot, to: target, tile: tile, display: display)
+        if result.desktopID == nil, let identified = await identify([result]).first { return identified }
+        return result
+    }
+
+    func validate(_ snapshot: Snapshot, id: CGWindowID? = nil) async throws {
         let app = NSRunningApplication(processIdentifier: snapshot.window.pid)
         guard let app else { throw WindowProblem.unavailable }
         guard AccessibilityAccess.current().permits(app.bundleIdentifier) else { throw WindowProblem.permission }
         try check(snapshot.window.element)
         guard let current = snapshot.window.element.frame, current.matches(snapshot.frame, tolerance: 0) else { throw WindowProblem.changed }
-        guard isVisible(snapshot.window, frame: current, id: snapshot.desktopID ?? id) else { throw WindowProblem.offSpace }
+        guard await isVisible(snapshot.window, frame: current, id: snapshot.desktopID ?? id) else { throw WindowProblem.offSpace }
     }
 
-    func apply(_ request: Adjustment) throws -> [Placement] {
+    func apply(_ request: Adjustment) async throws -> [Placement] {
         let first = request.first, second = request.second, split = request.split
         guard first.window != second.window, let pair = split.tile.pair else { throw WindowProblem.unavailable }
-        try validate(first)
-        try validate(second)
+        try await validate(first)
+        try await validate(second)
         let desktop = DesktopWindow.current()
         let firstID = first.desktopID ?? desktop.uniqueID(for: first)
         let secondID = second.desktopID ?? desktop.uniqueID(for: second)
@@ -348,12 +402,12 @@ actor WindowService {
         var secondResult: Placement?
         var touchedSecond = false
         do {
-            var a = try move(first, to: split.first, tile: split.tile, display: request.display)
+            var a = try await move(first, to: split.first, tile: split.tile, display: request.display)
             a.desktopID = firstID
             firstResult = a
-            try validate(second, id: secondID)
+            try await validate(second, id: secondID)
             touchedSecond = true
-            var b = try move(second, to: split.second, tile: pair, display: request.display)
+            var b = try await move(second, to: split.second, tile: pair, display: request.display)
             b.desktopID = secondID
             secondResult = b
             guard first.window.element.frame?.matches(a.after) == true,
@@ -363,26 +417,26 @@ actor WindowService {
                 guard revised.split != split else { throw WindowProblem.overlap }
                 throw revised
             }
-            return identify([a, b])
+            return await identify([a, b])
         } catch {
             // 一扇窗失效时仍要独立恢复另一扇窗。
             var failure: Error?
             if touchedSecond {
-                do { try restore(second, ifUnchanged: secondResult?.after) } catch { failure = error }
+                do { try await restore(second, ifUnchanged: secondResult?.after) } catch { failure = error }
             }
-            try restore(first, ifUnchanged: firstResult?.after)
+            try await restore(first, ifUnchanged: firstResult?.after)
             if let failure { throw failure }
             throw error
         }
     }
 
     func placeZones(_ entries: [Assignment], afterDrag: Bool = false, screens: [Display],
-                    anchoredBy anchor: Placement? = nil) throws -> [Placement] {
+                    anchoredBy anchor: Placement? = nil) async throws -> [Placement] {
         guard !entries.isEmpty, !afterDrag || entries.count == 1 else { throw WindowProblem.unavailable }
         let desktop = DesktopWindow.current()
         if let anchor {
             guard !afterDrag, anchor.desktopID != nil else { throw WindowProblem.unavailable }
-            try validate(anchor.current)
+            try await validate(anchor.current)
             for (index, entry) in entries.enumerated() {
                 guard let id = entry.snapshot.desktopID, id != anchor.desktopID,
                       entry.snapshot.window != anchor.before.window,
@@ -397,7 +451,7 @@ actor WindowService {
                 guard !entries.prefix(index).contains(where: { $0.snapshot.window == entry.snapshot.window }) else {
                     throw WindowProblem.unavailable
                 }
-                try validate(entry.snapshot, id: ids[index])
+                try await validate(entry.snapshot, id: ids[index])
             }
         }
         var completed = [Placement]()
@@ -405,9 +459,9 @@ actor WindowService {
         do {
             for (index, entry) in entries.enumerated() {
                 if afterDrag { try check(entry.snapshot.window.element) }
-                else { try validate(entry.snapshot, id: ids[index]) }
+                else { try await validate(entry.snapshot, id: ids[index]) }
                 writing = entry.snapshot
-                var result = try move(entry.snapshot, to: entry.zone.frame, tile: .fill, display: entry.zone.display, within: entry.zone.frame)
+                var result = try await move(entry.snapshot, to: entry.zone.frame, tile: .fill, display: entry.zone.display, within: entry.zone.frame)
                 result.desktopID = ids[index]
                 result.requiredDisplays = entry.zone.screens
                 result.trackSource(in: screens)
@@ -416,15 +470,15 @@ actor WindowService {
                 guard entry.zone.frame.contains(result.after) else { throw WindowProblem.overlap }
             }
             for item in completed where item.before.window.element.frame != item.after { throw WindowProblem.changed }
-            if let anchor { try validate(anchor.current) }
-            return identify(completed)
+            if let anchor { try await validate(anchor.current) }
+            return await identify(completed)
         } catch {
             var failed = false
             if let writing {
-                do { try restore(writing) } catch { failed = true }
+                do { try await restore(writing) } catch { failed = true }
             }
             for item in completed.reversed() {
-                do { try restore(item.before, ifUnchanged: item.after) } catch { failed = true }
+                do { try await restore(item.before, ifUnchanged: item.after) } catch { failed = true }
             }
             if failed { throw WindowProblem.restore }
             throw error
@@ -432,7 +486,7 @@ actor WindowService {
     }
 
     // 同一 App 的重叠窗口在分区后才能区分。已有的窗口编号始终优先。
-    private func identify(_ placements: [Placement]) -> [Placement] {
+    private func identify(_ placements: [Placement]) async -> [Placement] {
         guard placements.contains(where: { $0.desktopID == nil }) else { return placements }
         // 窗口服务器可能还在报告落位前的边界，等同一帧中各成员都能唯一匹配再保存。
         for attempt in 0...5 {
@@ -447,12 +501,12 @@ actor WindowService {
             if Set(ids).count == placements.count, identified.allSatisfy({ item in
                 desktop.contains { $0.id == item.desktopID && $0.matches(item.before.window, frame: item.after) }
             }) { return identified }
-            if attempt < 5 { Thread.sleep(forTimeInterval: 0.012) }
+            if attempt < 5 { try? await Task.sleep(for: .milliseconds(12)) }
         }
         return placements
     }
 
-    func undo(_ placements: [Placement], screens: [Display]) -> [Int: WindowProblem] {
+    func undo(_ placements: [Placement], screens: [Display]) async -> [Int: WindowProblem] {
         var failures = [Int: WindowProblem]()
         for index in placements.indices.reversed() {
             let placement = placements[index]
@@ -462,8 +516,8 @@ actor WindowService {
                     throw WindowProblem.displayMissing
                 }
                 let target = Snapshot(window: placement.before.window, frame: placement.after)
-                try validate(target, id: placement.desktopID)
-                try restore(placement.before, ifUnchanged: placement.after)
+                try await validate(target, id: placement.desktopID)
+                try await restore(placement.before, ifUnchanged: placement.after)
             } catch { failures[index] = error as? WindowProblem ?? .restore }
         }
         return failures

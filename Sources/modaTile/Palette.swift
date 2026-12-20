@@ -1,9 +1,7 @@
 import AppKit
 import ModaAppCore
+import ModaDesign
 import SwiftUI
-
-@MainActor
-private let accent = NSColor(srgbRed: 0x51/255, green: 0x5A/255, blue: 0xDD/255, alpha: 1)
 
 @MainActor
 class FloatingPanel: NSPanel {
@@ -12,7 +10,6 @@ class FloatingPanel: NSPanel {
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
-        appearance = NSAppearance(named: .aqua)
         level = .popUpMenu
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         hidesOnDeactivate = false
@@ -23,30 +20,145 @@ class FloatingPanel: NSPanel {
 }
 
 @MainActor
-final class Feedback: FloatingPanel {
-    private var expiration: Timer?
+final class Feedback {
+    func show(_ text: String, on display: Display?, tone: ModaBannerTone = .info, actionTitle: String? = nil, action: (() -> Void)? = nil) {
+        let screen = display.flatMap { info in
+            NSScreen.screens.first { screen in
+                (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32) == info.id
+            }
+        }
+        let duration: TimeInterval = text.count > 28 ? 3.8 : 2.4
+        ModaHUD.shared.show(
+            message: text,
+            tone: tone,
+            actionTitle: actionTitle,
+            action: action,
+            duration: duration,
+            style: .adaptive(material: .hudWindow),
+            on: screen
+        )
+    }
 
-    func show(_ text: String, on display: Display?) {
-        guard let area = display?.visible ?? NSScreen.main?.visibleFrame else { return }
-        expiration?.invalidate()
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.font = .systemFont(ofSize: 14, weight: .medium)
-        label.textColor = .labelColor
-        label.alignment = .center
-        label.preferredMaxLayoutWidth = max(1, min(500, area.width - 64))
-        let size = label.intrinsicContentSize
-        let box = NSView(frame: CGRect(x: 0, y: 0, width: ceil(size.width) + 40, height: max(46, ceil(size.height) + 24)))
-        box.wantsLayer = true
-        box.layer?.cornerRadius = 15
-        box.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.97).cgColor
-        label.frame = box.bounds.insetBy(dx: 18, dy: (box.frame.height - ceil(size.height)) / 2)
-        box.addSubview(label)
-        contentView = box
-        setFrame(CGRect(x: area.midX - box.frame.width / 2, y: area.minY + 44,
-                        width: box.frame.width, height: box.frame.height).integral, display: true)
-        orderFrontRegardless()
-        expiration = Timer.scheduledTimer(withTimeInterval: size.height > 24 ? 5 : 2.5, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.orderOut(nil) }
+    func orderOut(_ sender: Any?) {
+        ModaHUD.shared.dismiss()
+    }
+}
+
+@MainActor
+final class PreviewOverlayView: NSView {
+    enum Style {
+        case primary
+        case companion
+        case source
+    }
+
+    private let effectView = NSVisualEffectView()
+    private let tintLayer = CALayer()
+    var style: Style = .primary {
+        didSet { updateColors() }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 12
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = false
+
+        effectView.material = .hudWindow
+        effectView.blendingMode = .behindWindow
+        effectView.state = .active
+        effectView.alphaValue = 0.72
+        effectView.wantsLayer = true
+        effectView.layer?.cornerRadius = 12
+        effectView.layer?.cornerCurve = .continuous
+        effectView.layer?.masksToBounds = true
+        effectView.autoresizingMask = [.width, .height]
+        effectView.frame = bounds
+        addSubview(effectView)
+
+        tintLayer.cornerRadius = 12
+        tintLayer.cornerCurve = .continuous
+        tintLayer.borderWidth = 1.5
+        tintLayer.frame = bounds
+        tintLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        layer?.addSublayer(tintLayer)
+
+        updateColors()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        effectView.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tintLayer.frame = bounds
+        CATransaction.commit()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+    }
+
+    private func updateColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            switch style {
+            case .primary:
+                effectView.isHidden = false
+                tintLayer.backgroundColor = TileTheme.nsPreviewFillPrimary.cgColor
+                tintLayer.borderColor = TileTheme.nsPreviewBorderPrimary.cgColor
+                tintLayer.borderWidth = 1.5
+            case .companion:
+                effectView.isHidden = false
+                tintLayer.backgroundColor = TileTheme.nsPreviewFillCompanion.cgColor
+                tintLayer.borderColor = TileTheme.nsPreviewBorderCompanion.cgColor
+                tintLayer.borderWidth = 1.5
+            case .source:
+                effectView.isHidden = true
+                tintLayer.backgroundColor = NSColor.clear.cgColor
+                tintLayer.borderColor = ModaTheme.nsInk.withAlphaComponent(0.75).cgColor
+                tintLayer.borderWidth = 1.5
+            }
+            CATransaction.commit()
+        }
+    }
+}
+
+@MainActor
+final class PreviewOverlayPanel: FloatingPanel {
+    private let overlayView = PreviewOverlayView()
+
+    override init() {
+        super.init()
+        hasShadow = true
+        contentView = overlayView
+        level = .init(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
+    }
+
+    func setStyle(_ style: PreviewOverlayView.Style) {
+        overlayView.style = style
+    }
+
+    func move(to target: CGRect, animated: Bool = true) {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !isVisible || !animated || reduceMotion {
+            setFrame(target, display: true)
+            orderFrontRegardless()
+            return
+        }
+        if frame.matches(target, tolerance: 0.5) {
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().setFrame(target, display: true)
         }
     }
 }
@@ -56,7 +168,45 @@ struct ZoneIndex: Equatable {
     let zone: Int
 }
 
+final class PaletteBackdropView: NSVisualEffectView {
+    var cornerRadius: CGFloat = 17 {
+        didSet { applyCornerRadius() }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        material = .popover
+        blendingMode = .behindWindow
+        state = .active
+        wantsLayer = true
+        applyCornerRadius()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func applyCornerRadius() {
+        layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.borderWidth = 0.75
+        updateBorder()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBorder()
+    }
+
+    private func updateBorder() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = ModaTheme.nsLine.cgColor
+        }
+    }
+}
+
 final class PaletteView: NSView {
+    private let backdrop = PaletteBackdropView()
     var selected: Tile? { didSet { needsDisplay = true } }
     var suggestion: Tile? { didSet { needsDisplay = true } }
     var hover: ((Tile?) -> Void)?
@@ -64,11 +214,37 @@ final class PaletteView: NSView {
     private var tracking: NSTrackingArea?
     override var isFlipped: Bool { true }
     var portrait = false
-    var style: PaletteGeometry.Style = .keyboard
+    var style: PaletteGeometry.Style = .keyboard {
+        didSet {
+            backdrop.cornerRadius = style == .demo ? 12 : 16
+            needsDisplay = true
+        }
+    }
     var contents = StripContents() { didSet { needsDisplay = true } }
     var activeZone: ZoneIndex? { didSet { needsDisplay = true } }
     var selectZone: ((Zone) -> Void)?
     var hoverZone: ((ZoneIndex?) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        backdrop.autoresizingMask = [.width, .height]
+        backdrop.frame = bounds
+        backdrop.cornerRadius = style == .demo ? 12 : 16
+        addSubview(backdrop, positioned: .below, relativeTo: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        backdrop.frame = bounds
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
 
     func projection(for index: Int) -> ZoneProjection {
         contents.boards[index].projection(into: geometry.templateFrame(index), padding: 3, gutter: 2)
@@ -120,17 +296,15 @@ final class PaletteView: NSView {
     override func mouseExited(with event: NSEvent) { hover?(nil) }
 
     override func draw(_ dirtyRect: NSRect) {
-        let radius: CGFloat = style == .demo ? 12 : 17
-        let shell = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
-        NSColor(srgbRed: 0.975, green: 0.98, blue: 1, alpha: 0.98).setFill()
-        shell.fill()
-        NSColor.black.withAlphaComponent(0.1).setStroke()
-        shell.stroke()
+        let accent = ModaTheme.nsAccent
+        let inactive = TileTheme.nsPaletteTileInactive
+        let secondary = ModaTheme.nsQuiet
+
         for (boardIndex, board) in contents.boards.enumerated() {
             let projection = projection(for: boardIndex)
             for (index, zone) in board.zones.enumerated() {
                 let frame = projection.zone(zone.frame)
-                (ZoneIndex(board: boardIndex, zone: index) == activeZone ? accent : accent.withAlphaComponent(0.23)).setFill()
+                (ZoneIndex(board: boardIndex, zone: index) == activeZone ? accent : accent.withAlphaComponent(0.24)).setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4).fill()
             }
             if style == .drag {
@@ -139,7 +313,7 @@ final class PaletteView: NSView {
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.lineBreakMode = .byTruncatingTail
                 (board.title as NSString).draw(in: CGRect(x: 178, y: 130, width: max(0, bounds.width - 190), height: 19),
-                    withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph])
+                    withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ModaTheme.nsInk, .paragraphStyle: paragraph])
             }
         }
         for (index, tiles) in geometry.groups.enumerated() {
@@ -149,8 +323,8 @@ final class PaletteView: NSView {
                 let area = tile.frame(in: group, gap: 3)
                 let shape = NSBezierPath(roundedRect: area, xRadius: 5, yRadius: 5)
                 if tile == selected { accent.setFill() }
-                else if tile == suggestion { accent.withAlphaComponent(0.19).setFill() }
-                else { NSColor(srgbRed: 0.80, green: 0.82, blue: 0.88, alpha: 1).setFill() }
+                else if tile == suggestion { accent.withAlphaComponent(0.20).setFill() }
+                else { inactive.setFill() }
                 shape.fill()
                 if tile == suggestion {
                     accent.setStroke()
@@ -159,18 +333,18 @@ final class PaletteView: NSView {
                     NSBezierPath(ovalIn: CGRect(x: area.midX - 3.5, y: area.midY - 3.5, width: 7, height: 7)).fill()
                 }
             }
-            if style != .demo { drawTitle(choice?.name ?? tiles[0].groupName, below: group, active: choice != nil) }
+            if style != .demo { drawTitle(choice?.name ?? tiles[0].groupName, below: group, active: choice != nil, secondary: secondary) }
         }
     }
 
-    private func drawTitle(_ title: String, below group: CGRect, active: Bool) {
+    private func drawTitle(_ title: String, below group: CGRect, active: Bool, secondary: NSColor = ModaTheme.nsQuiet) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
         let bounds = CGRect(x: group.minX - 2, y: group.maxY + 4, width: group.width + 4, height: 18)
         (title as NSString).draw(in: bounds, withAttributes: [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: active ? accent : NSColor.secondaryLabelColor,
+            .foregroundColor: active ? ModaTheme.nsAccent : secondary,
             .paragraphStyle: paragraph,
         ])
     }
@@ -179,15 +353,15 @@ final class PaletteView: NSView {
 @MainActor
 final class Palette: FloatingPanel {
     private let view = PaletteView()
-    private let outline = FloatingPanel()
-    private let companion = FloatingPanel()
-    private let sourceOutline = FloatingPanel()
+    private let outline = PreviewOverlayPanel()
+    private let companion = PreviewOverlayPanel()
+    private let sourceOutline = PreviewOverlayPanel()
     private let compare = NSButton()
     private let arrange = NSButton()
     private var boardPicker: BoardPicker?
     private(set) var fillPicker: FillPicker?
     private var hideSuggestion: Timer?
-    private var previews: [FloatingPanel] = []
+    private var previews: [PreviewOverlayPanel] = []
     var contentsFor: ((Display, Bool) -> StripContents)?
     var onArrange: (() -> Void)?
     var onZone: ((Zone, Board) -> Void)?
@@ -215,7 +389,7 @@ final class Palette: FloatingPanel {
         compare.isBordered = false
         compare.bezelStyle = .inline
         compare.font = .systemFont(ofSize: 13, weight: .medium)
-        compare.contentTintColor = accent
+        compare.contentTintColor = ModaTheme.nsAccent
         compare.image = NSImage(systemSymbolName: "rectangle.on.rectangle", accessibilityDescription: nil)
         compare.imagePosition = .imageLeading
         view.addSubview(compare)
@@ -239,31 +413,27 @@ final class Palette: FloatingPanel {
             if let tile { self.highlight(tile) }
         }
         view.choose = { [weak self] tile in self?.onSelect?(tile) }
-        configure(outline, color: accent)
-        configure(companion, color: NSColor(srgbRed: 0.04, green: 0.49, blue: 0.49, alpha: 1))
-        configure(sourceOutline, color: .labelColor)
-        sourceOutline.contentView?.layer?.backgroundColor = NSColor.clear.cgColor
-    }
-
-    private func configure(_ outline: FloatingPanel, color: NSColor) {
-        outline.hasShadow = false
-        // 预览覆盖大面积 Retina 桌面，使用合成图层避免逐像素重绘阻塞鼠标事件。
-        let preview = NSView()
-        preview.wantsLayer = true
-        preview.layer?.cornerRadius = 13
-        preview.layer?.borderWidth = 3
-        preview.layer?.borderColor = color.cgColor
-        preview.layer?.backgroundColor = color.withAlphaComponent(0.18).cgColor
-        outline.contentView = preview
-        outline.level = .init(rawValue: level.rawValue - 1)
+        outline.setStyle(.primary)
+        companion.setStyle(.companion)
+        sourceOutline.setStyle(.source)
     }
 
     func refreshLanguage() {
         title = Action.layout.title
         arrange.title = tr("多窗布局…", "Arrange windows…")
         arrange.toolTip = tr("多窗布局（L）", "Arrange windows (L)")
-        compare.title = tr("  与窗口并排　⇥", "  Pair with window　⇥")
+        compare.title = tr(" 与窗口并排  ⇥", " Pair with window  ⇥")
         view.needsDisplay = true
+    }
+
+    func showEdgePreview(_ tile: Tile, on display: Display, gap: CGFloat) {
+        let target = display.flipped(tile.frame(in: display.workArea, gap: gap))
+        outline.setStyle(.primary)
+        outline.move(to: target, animated: true)
+    }
+
+    func hideEdgePreview() {
+        outline.orderOut(nil)
     }
 
     @discardableResult
@@ -315,7 +485,7 @@ final class Palette: FloatingPanel {
     func loading(_ busy: Bool) {
         arrange.isEnabled = !busy
         compare.isEnabled = !busy
-        if busy { compare.title = tr("  正在查找窗口…", "  Finding windows…") }
+        if busy { compare.title = tr(" 正在查找窗口…", " Finding windows…") }
         else { refreshLanguage() }
     }
 
@@ -332,8 +502,7 @@ final class Palette: FloatingPanel {
         picker.onOutline = { [weak self] frame in
             guard let self else { return }
             guard let frame else { self.sourceOutline.orderOut(nil); return }
-            self.sourceOutline.setFrame(display.flipped(frame), display: false)
-            self.sourceOutline.orderFrontRegardless()
+            self.sourceOutline.move(to: display.flipped(frame), animated: true)
         }
         picker.onIdentify = { [weak self] in self?.identify(on: display) }
         picker.onBack = { [weak self] in
@@ -342,7 +511,7 @@ final class Palette: FloatingPanel {
         }
         let height = CGFloat(173 + min(5, picker.list.others.count) * 42)
         let size = CGSize(width: min(478, display.visible.width - 12), height: min(height, display.visible.height - 12))
-        let host = NSHostingView(rootView: PairPickerView(picker: picker))
+        let host = NSHostingView(rootView: PairPickerView(picker: picker).modaAppearance())
         host.sizingOptions = []
         setFrame(display.panelFrame(near: NSEvent.mouseLocation, size: size), display: false)
         contentView = host
@@ -370,14 +539,13 @@ final class Palette: FloatingPanel {
         hasShadow = true
         gap = model.board.gap
         screenInfo = model.zone.display
-        let host = NSHostingView(rootView: FillView(picker: model, showPreviews: previewsEnabled))
+        let host = NSHostingView(rootView: FillView(picker: model, showPreviews: previewsEnabled).modaAppearance())
         host.sizingOptions = []
         contentView = host
         model.outline = { [weak self] frame in
             guard let self else { return }
             guard let frame, let display = screenInfo else { sourceOutline.orderOut(nil); return }
-            sourceOutline.setFrame(display.flipped(frame), display: false)
-            sourceOutline.orderFrontRegardless()
+            sourceOutline.move(to: display.flipped(frame), animated: true)
         }
         model.identify = { [weak self] display in self?.identify(on: display) }
         model.changed = { [weak self, weak model] in
@@ -397,8 +565,8 @@ final class Palette: FloatingPanel {
             let y = max(area.minY, min(target.midY - height / 2, area.maxY - height))
             setFrame(CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height), display: false)
             if model.interactive {
-                outline.setFrame(display.flipped(zone.frame), display: false)
-                outline.orderFrontRegardless()
+                outline.setStyle(.primary)
+                outline.move(to: display.flipped(zone.frame), animated: true)
             }
         }
         model.changed?()
@@ -438,25 +606,23 @@ final class Palette: FloatingPanel {
             let indices = model.board.zones.indices.filter { model.assigned[$0] != nil || model.slot == $0 }
             for (position, index) in indices.enumerated() {
                 let zone = model.board.zones[index]
-                if position == self.previews.count { self.previews.append(FloatingPanel()) }
+                if position == self.previews.count { self.previews.append(PreviewOverlayPanel()) }
                 let preview = self.previews[position]
-                self.configure(preview, color: index == model.slot ? accent : .systemTeal)
-                preview.setFrame(zone.display.flipped(zone.frame), display: false)
-                preview.orderFrontRegardless()
+                preview.setStyle(index == model.slot ? .primary : .companion)
+                preview.move(to: zone.display.flipped(zone.frame), animated: true)
             }
         }
         model.outline = { [weak self] frame in
             guard let self else { return }
             guard let frame, let display = self.screenInfo else { self.sourceOutline.orderOut(nil); return }
-            self.sourceOutline.setFrame(display.flipped(frame), display: false)
-            self.sourceOutline.orderFrontRegardless()
+            self.sourceOutline.move(to: display.flipped(frame), animated: true)
         }
         model.identify = { [weak self] display in self?.identify(on: display) }
         model.back = { [weak self, weak model] in
             guard let self, let model else { return }
             self.present(on: model.anchor, near: NSEvent.mouseLocation, dragging: false, gap: self.gap, suggestion: nil)
         }
-        let host = NSHostingView(rootView: BoardView(picker: model))
+        let host = NSHostingView(rootView: BoardView(picker: model).modaAppearance())
         host.sizingOptions = []
         let size = CGSize(width: min(496, model.anchor.visible.width - 12), height: min(472, model.anchor.visible.height - 12))
         setFrame(model.anchor.panelFrame(near: NSEvent.mouseLocation, size: size), display: false)
@@ -477,13 +643,17 @@ final class Palette: FloatingPanel {
         let overlay = NSView(frame: CGRect(origin: .zero, size: frame.size))
         overlay.wantsLayer = true
         overlay.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.03).cgColor
+
+        let badge = PaletteBackdropView(frame: CGRect(x: frame.width / 2 - 125, y: frame.height - 58, width: 250, height: 34))
+        badge.cornerRadius = 10
         let label = NSTextField(labelWithString: tr("点选原窗口", "Click the original window"))
-        label.font = .systemFont(ofSize: 15, weight: .semibold)
+        label.font = .systemFont(ofSize: 14, weight: .semibold)
+        label.textColor = ModaTheme.nsInk
         label.alignment = .center
-        label.backgroundColor = .white
-        label.drawsBackground = true
-        label.frame = CGRect(x: frame.width / 2 - 125, y: frame.height - 56, width: 250, height: 26)
-        overlay.addSubview(label)
+        label.drawsBackground = false
+        label.frame = CGRect(x: 8, y: 7, width: 234, height: 20)
+        badge.addSubview(label)
+        overlay.addSubview(badge)
         contentView = overlay
     }
 
@@ -512,10 +682,10 @@ final class Palette: FloatingPanel {
     }
 
     func preview(_ split: Split, on display: Display) {
-        outline.setFrame(display.flipped(split.first), display: false)
-        companion.setFrame(display.flipped(split.second), display: false)
-        outline.orderFrontRegardless()
-        companion.orderFrontRegardless()
+        outline.setStyle(.primary)
+        companion.setStyle(.companion)
+        outline.move(to: display.flipped(split.first), animated: true)
+        companion.move(to: display.flipped(split.second), animated: true)
     }
 
     func ask(_ request: Adjustment) {
@@ -524,12 +694,11 @@ final class Palette: FloatingPanel {
         screenInfo = display
         dragging = false
         ignoresMouseEvents = false
-        let box = NSView(frame: CGRect(x: 0, y: 0, width: 372, height: 108))
-        box.wantsLayer = true
-        box.layer?.backgroundColor = NSColor.white.cgColor
-        box.layer?.cornerRadius = 16
+        let box = PaletteBackdropView(frame: CGRect(x: 0, y: 0, width: 372, height: 108))
+        box.cornerRadius = 14
         let title = NSTextField(labelWithString: request.title)
         title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.textColor = ModaTheme.nsInk
         title.frame = CGRect(x: 18, y: 67, width: 340, height: 22)
         let cancel = NSButton(title: tr("取消", "Cancel"), target: self, action: #selector(decline))
         let accept = NSButton(title: tr("调整两窗", "Fit both"), target: self, action: #selector(accept))
@@ -538,7 +707,7 @@ final class Palette: FloatingPanel {
         accept.keyEquivalent = "\r"
         let gap = Int(request.gap)
         let spacing = NSTextField(labelWithString: tr("间距 \(gap) 点", "\(gap) pt spacing"))
-        spacing.textColor = .secondaryLabelColor
+        spacing.textColor = ModaTheme.nsQuiet
         spacing.frame = CGRect(x: 18, y: 20, width: 140, height: 22)
         for item in [title, spacing, cancel, accept] { box.addSubview(item) }
         setFrame(display.panelFrame(near: NSEvent.mouseLocation, size: box.frame.size), display: false)
@@ -571,8 +740,8 @@ final class Palette: FloatingPanel {
         let zone = view.target(index)
         view.activeZone = index
         view.selected = nil
-        outline.setFrame(zone.display.flipped(zone.frame), display: false)
-        outline.orderFrontRegardless()
+        outline.setStyle(.primary)
+        outline.move(to: zone.display.flipped(zone.frame), animated: true)
     }
 
     func tile(at point: CGPoint) -> Tile? {
@@ -585,8 +754,8 @@ final class Palette: FloatingPanel {
         view.selected = tile
         guard let tile, let display = screenInfo else { outline.orderOut(nil); return }
         let target = tile.frame(in: display.workArea, gap: gap)
-        outline.setFrame(display.flipped(target), display: false)
-        outline.orderFrontRegardless()
+        outline.setStyle(.primary)
+        outline.move(to: display.flipped(target), animated: true)
     }
 
     override func keyDown(with event: NSEvent) {

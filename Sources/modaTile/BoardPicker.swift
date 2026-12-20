@@ -105,7 +105,6 @@ import SwiftUI
 
 struct BoardView: View {
     @ObservedObject var picker: BoardPicker
-    private let linked = Color(red: 0.04, green: 0.47, blue: 0.48)
 
     var body: some View {
         VStack(spacing: 10) {
@@ -164,8 +163,11 @@ struct BoardView: View {
                         .buttonStyle(ActionStyle(prominent: true)).disabled(count == 0)
                 }
             }
-        }.padding(14).foregroundStyle(ModaTheme.ink).background(ModaTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(ModaTheme.line)).preferredColorScheme(.light)
+        }.padding(14).foregroundStyle(ModaTheme.ink)
+            .background {
+                ModaVisualEffectView(material: .popover, blendingMode: .behindWindow, state: .active, cornerRadius: 16)
+            }
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(ModaTheme.line))
     }
 
     private var map: some View {
@@ -178,7 +180,7 @@ struct BoardView: View {
                 let rect = diagram.zone(picker.board.zones[index])
                 let active = index == picker.slot
                 let chosen = picker.assigned[index]
-                let color = active ? ModaTheme.tint : chosen == nil ? ModaTheme.quiet : linked
+                let color = active ? ModaTheme.tint : chosen == nil ? ModaTheme.quiet : TileTheme.companion
                 Button { picker.select(index) } label: {
                     VStack(spacing: 2) {
                         Text(String(index + 1)).font(.system(size: 13, weight: .semibold))
@@ -211,7 +213,7 @@ struct BoardView: View {
                 if let icon = app?.icon { Image(nsImage: icon).resizable().frame(width: 23, height: 23) }
                 Text(verbatim: name(index)).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 2)
-                if let zone { Text(String(zone + 1)).bold().foregroundStyle(linked) }
+                if let zone { Text(String(zone + 1)).bold().foregroundStyle(TileTheme.companion) }
                 else if candidate.requiresClick { Image(systemName: "cursorarrow.click").foregroundStyle(ModaTheme.quiet) }
             }.padding(.horizontal, 9).frame(height: 35)
                 .background(index == picker.cursor ? ModaTheme.tint.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 7))
