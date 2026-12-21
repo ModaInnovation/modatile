@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 
 export MODA_BUILD_MODE="${MODA_BUILD_MODE:-swiftpm}"
 export MODA_EXTRA_RESOURCES="${MODA_EXTRA_RESOURCES:-Coast.jpg}"
-infra_ref="${MODA_INFRA_REF:-31deafef323ca59a3fe7a2a2fd3a37ceb20000a9}"
+infra_ref="${MODA_INFRA_REF:-8bbe6a4f538b7f1146ccd46dd15c1953a1a03eee}"
 infra_repo="${MODA_INFRA_REPO:-https://github.com/ModaInnovation/.github.git}"
 cache_key=$(printf '%s' "$infra_ref" | tr -c 'A-Za-z0-9._-' '_')
 cache_dir="$PWD/.build/moda-infra-${cache_key}"
