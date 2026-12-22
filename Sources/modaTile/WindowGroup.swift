@@ -33,6 +33,7 @@ struct PlacementHistory {
 
     private(set) var undoStack = [UndoEntry]()
     private(set) var originalFrames = [String: CGRect]()
+    private var placedFrames = [String: CGRect]()
     private(set) var group = [Placement]()
     var undo: [Placement] { undoStack.last?.placements ?? [] }
     var comparing: Bool { undoStack.last?.kind == .comparison }
@@ -64,17 +65,18 @@ struct PlacementHistory {
 
     mutating func record(_ placements: [Placement], as kind: Kind, continuing board: Board? = nil, zone: CGRect? = nil) {
         guard !placements.isEmpty else { return }
-        // 仅在窗口从自由态首次贴边时记录原始尺寸。
+        // 从自由态贴边时记录原始尺寸。上次落位后又被手动移动或缩放过，也算自由态。
         for item in placements {
             let key = Self.windowKey(for: item.before)
-            if originalFrames[key] == nil {
+            let adjusted = placedFrames[key].map { !$0.matches(item.before.frame, tolerance: 10) } ?? false
+            if originalFrames[key] == nil || adjusted {
                 originalFrames[key] = item.before.frame
             }
+            placedFrames[key] = item.after
             if let afterID = item.desktopID {
                 let afterKey = "cg:\(afterID)"
-                if originalFrames[afterKey] == nil {
-                    originalFrames[afterKey] = originalFrames[key] ?? item.before.frame
-                }
+                originalFrames[afterKey] = originalFrames[key]
+                placedFrames[afterKey] = item.after
             }
         }
         var resolvedKind = kind
@@ -104,6 +106,10 @@ struct PlacementHistory {
         if top.kind != .placement, failures.isEmpty {
             group.removeAll()
             needsMain = false
+        }
+        for (index, item) in top.placements.enumerated() where failures[index] == nil {
+            placedFrames[Self.windowKey(for: item.before)] = item.before.frame
+            if let id = item.desktopID { placedFrames["cg:\(id)"] = item.before.frame }
         }
         // 只重试暂时缺屏、失去权限或当前不在桌面的窗口。已恢复和手动挪过的窗口都退出撤销记录。
         let remaining = top.placements.indices.compactMap { index -> Placement? in

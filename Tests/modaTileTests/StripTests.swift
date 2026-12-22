@@ -52,6 +52,24 @@ import Testing
         #expect(fold.boards.first?.zones.allSatisfy { $0.display == external } == true)
     }
 
+    @Test func paletteTilesAreDrawnAboveBackdrop() throws {
+        let contents = StripContents()
+        let size = contents.geometry(style: .drag, maxWidth: 1440, portrait: false).size
+        let view = PaletteView(frame: CGRect(origin: .zero, size: size))
+        view.style = .drag
+        view.contents = contents
+        let tile = Tile.left.frame(in: view.geometry.group(0), gap: 3)
+        func color() throws -> NSColor {
+            let image = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: image)
+            let scale = CGFloat(image.pixelsWide) / view.bounds.width
+            return try #require(image.colorAt(x: Int(tile.midX * scale), y: Int(tile.midY * scale)))
+        }
+        let idle = try color()
+        view.selected = .left
+        #expect(try color() != idle)
+    }
+
     @Test func templateOnlyAndWrappedHitTesting() {
         let second = Template(name: "Stack", cuts: ["": Partition(axis: .rows)])
         let boards = [Template.development, second].map { Board($0, on: display, gap: 10) }

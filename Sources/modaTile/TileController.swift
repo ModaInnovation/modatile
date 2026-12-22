@@ -133,7 +133,8 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         }
         shortcuts.perform = { [weak self] action in
             guard let self else { return }
-            let front = NSWorkspace.shared.frontmostApplication
+            // 欢迎窗口或设置窗口在前时，作用于之前使用的 App，与菜单栏一致。
+            let front = resolvedTargetApp()
             switch action {
             case .layout: placement.choose(for: front)
             case .undo: placement.undo()
@@ -275,6 +276,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             window.delegate = self
             onboardingWindow = window
         }
+        if NSApp.mainMenu == nil { buildMainMenu() }
         NSApp.activate(ignoringOtherApps: true)
         onboardingWindow?.makeKeyAndOrderFront(nil)
     }

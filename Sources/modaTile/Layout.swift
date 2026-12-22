@@ -173,6 +173,15 @@ struct Display: Equatable {
         return displays.filter { overlap($0) > 0 }.max { overlap($0) < overlap($1) }
     }
 
+    // 指针贴住屏幕顶边时 y 恰好等于 maxY，CGRect.contains 不包含这一行。
+    func holds(_ pointer: CGPoint) -> Bool { NSMouseInRect(pointer, frame, false) }
+
+    // 原显示器断开后，保留尺寸并放回当前屏幕，避免把窗口恢复到看不见的位置。
+    static func reachable(_ axFrame: CGRect, near current: CGRect, in displays: [Display], gap: CGFloat) -> CGRect {
+        guard containing(axFrame, in: displays) == nil, let screen = containing(current, in: displays) else { return axFrame }
+        return movedFrame(axFrame, from: screen, to: screen, gap: gap)
+    }
+
     @MainActor static func current() -> [Display] {
         let screens = NSScreen.screens
         guard let top = screens.first?.frame.maxY else { return [] }
@@ -316,6 +325,9 @@ extension CGSize {
     func matches(_ other: CGSize, tolerance: CGFloat = 1) -> Bool {
         abs(width - other.width) <= tolerance && abs(height - other.height) <= tolerance
     }
+
+    // 终端按字符取整会略小于目标。只有比目标更大才说明碰到了窗口的最小尺寸。
+    func exceeds(_ target: CGSize) -> Bool { width > target.width + 3 || height > target.height + 3 }
 }
 
 extension CGPoint {

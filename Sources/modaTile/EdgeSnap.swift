@@ -88,7 +88,7 @@ enum EdgeSnapDetector {
         stripWidth: CGFloat = 588,
         hasStripContents: Bool = true
     ) -> EdgeSnapZone? {
-        guard display.frame.contains(pointer) else { return nil }
+        guard display.holds(pointer) else { return nil }
         let visible = display.visible
 
         let leftSeam = hasNeighbor(on: .left, of: display, at: pointer.y, in: screens)
