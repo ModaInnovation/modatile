@@ -350,7 +350,7 @@ private struct GeneralPreferences: View {
 private enum SpacingPreset: Int, CaseIterable {
     case none = 0
     case compact = 6
-    case standard = 12
+    case standard = 10
     case relaxed = 20
 
     var title: String {
