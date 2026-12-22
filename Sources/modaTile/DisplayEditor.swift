@@ -14,7 +14,7 @@ struct LayoutPreferences: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
-            .frame(width: 280)
+            .fixedSize()
 
             ModaSettingsCard(paddingHorizontal: 14, paddingVertical: 14) {
                 if displays {
@@ -82,10 +82,12 @@ struct DisplayEditor: View {
         let board = current
         let matches = draft.matched(to: screens)
         VStack(spacing: 11) {
-            HStack {
-                Menu(saved ? draft.name : tr("新组合", "New group")) {
+            HStack(spacing: 6) {
+                NameSwitcher(prompt: tr("组合名称", "Group name"), label: tr("组合名称", "Group name"),
+                             switchLabel: tr("切换组合", "Switch group"), name: $draft.name,
+                             canSwitch: library.groups.contains { $0.id != draft.id }) {
                     ForEach(library.groups) { group in Button(group.name) { applyProgrammaticDraft(group) } }
-                }.frame(width: 166).disabled(library.groups.isEmpty)
+                }
                 IconAction(title: tr("新建组合", "New group"), symbol: "plus") {
                     let created = DisplayGroup(name: tr("组合 \(library.groups.count + 1)", "Group \(library.groups.count + 1)"), screens: screens)
                     applyProgrammaticDraft(created)
@@ -95,7 +97,6 @@ struct DisplayEditor: View {
                     draft.slots = DisplayGroup(name: draft.name, screens: screens).slots
                 }
                 Spacer()
-                TextField(tr("组合名称", "Group name"), text: $draft.name).textFieldStyle(.roundedBorder).frame(width: 204)
                 IconAction(title: tr("删除组合", "Delete group"), symbol: "trash") { deleting = true }.disabled(!saved)
             }
             diagram(board, matches: matches).frame(height: 210)
@@ -191,13 +192,13 @@ struct DisplayEditor: View {
             if let id = selection.wrappedValue, !library.saved.contains(where: { $0.id == id }) {
                 Text(tr("模板已删除", "Deleted template")).tag(Optional(id))
             }
-        }.labelsHidden().frame(width: 182)
+        }.labelsHidden().frame(width: 182, alignment: .trailing)
     }
 
     private func number(_ slot: ScreenSlot) -> some View {
         Text(position(slot)).font(.system(size: 11, weight: .semibold, design: .rounded))
             .foregroundStyle(.white).frame(width: 18, height: 18)
-            .background(slot.included ? ModaTheme.tint : ModaTheme.quiet, in: RoundedRectangle(cornerRadius: 5))
+            .background(slot.included ? ModaTheme.accentFill : ModaTheme.quiet, in: RoundedRectangle(cornerRadius: 5))
     }
 
     private func diagram(_ board: Board, matches: [UUID: Display]) -> some View {

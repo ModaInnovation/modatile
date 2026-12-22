@@ -2,6 +2,27 @@ import ModaAppCore
 import ModaDesign
 import SwiftUI
 
+// 名称只显示一次：输入框直接改名，右侧箭头切换到其他条目。
+struct NameSwitcher<Items: View>: View {
+    let prompt: String
+    let label: String
+    let switchLabel: String
+    @Binding var name: String
+    let canSwitch: Bool
+    @ViewBuilder let items: Items
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField(prompt, text: $name)
+                .textFieldStyle(.roundedBorder).frame(width: 202).accessibilityLabel(label)
+            Menu { items } label: { Image(systemName: "chevron.up.chevron.down") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .tint(ModaTheme.quiet).help(switchLabel).accessibilityLabel(switchLabel)
+                .disabled(!canSwitch)
+        }
+    }
+}
+
 struct TemplateEditor: View {
     @ObservedObject var library: Templates
     let area: CGRect
@@ -14,14 +35,16 @@ struct TemplateEditor: View {
         let geometry = library.active.geometry(in: area, gap: gap)
         VStack(spacing: 12) {
             HStack(spacing: 6) {
-                Picker(tr("当前模板", "Active template"), selection: $library.selection) {
-                    ForEach(library.saved) { item in Text(item.title).tag(item.id) }
-                }.labelsHidden().frame(width: 174)
+                NameSwitcher(prompt: tr("未命名布局", "Untitled Layout"), label: tr("模板名称", "Template name"),
+                             switchLabel: tr("切换模板", "Switch template"), name: $library.active.name,
+                             canSwitch: library.saved.count > 1) {
+                    Picker(tr("当前模板", "Active template"), selection: $library.selection) {
+                        ForEach(library.saved) { item in Text(item.title).tag(item.id) }
+                    }.pickerStyle(.inline).labelsHidden()
+                }
                 IconAction(title: tr("新建模板", "New template"), symbol: "plus", action: { library.add(copy: false) })
                 IconAction(title: tr("复制模板", "Duplicate template"), symbol: "doc.on.doc", action: { library.add(copy: true) })
                 Spacer()
-                TextField(tr("未命名布局", "Untitled Layout"), text: $library.active.name)
-                    .textFieldStyle(.roundedBorder).frame(width: 202).accessibilityLabel(tr("模板名称", "Template name"))
                 IconAction(title: tr("删除模板", "Delete template"), symbol: "trash", action: { deleting = true })
                     .disabled(library.saved.count == 1)
             }
@@ -104,6 +127,8 @@ struct TemplateEditor: View {
                         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? ModaTheme.tint : ModaTheme.line, lineWidth: active ? 1.5 : 1))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).position(x: rect.midX, y: rect.midY)
+                        .accessibilityLabel(tr("区域 \(index + 1)", "Zone \(index + 1)"))
+                        .accessibilityAddTraits(active ? .isSelected : [])
                 }
                 ForEach(geometry.dividers) { handle in
                     let rect = handle.line.projected(from: projection.source, into: projection.bounds)
@@ -155,17 +180,18 @@ struct TemplateEditor: View {
                 ForEach(Array(library.active.geometry(in: area, gap: gap).dividers.enumerated()), id: \.element.id) { i, item in
                     Text(tr("分隔线 \(i + 1)", "Divider \(i + 1)")).tag(item.id)
                 }
-            }.labelsHidden().frame(width: 110)
+            }.labelsHidden().fixedSize()
             Picker(tr("尺寸", "Sizing"), selection: unit) {
                 Text(axis.leading + " %").tag(Partition.Unit.percent)
                 Text(axis.leading + tr("（点）", " (pt)")).tag(Partition.Unit.first)
                 Text(axis.trailing + tr("（点）", " (pt)")).tag(Partition.Unit.second)
-            }.labelsHidden().pickerStyle(.segmented)
+            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+            Spacer(minLength: 0)
             TextField(tr("尺寸", "Size"), value: value, format: .number.grouping(.never))
                 .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 61)
                 .id(handle.id + cut.unit.rawValue)
             Stepper(tr("调整分隔线", "Adjust divider"), value: value, in: 1...maximum).labelsHidden()
-            if cut.unit == .percent { Text("\(100 - cut.value)%").monospacedDigit().foregroundStyle(ModaTheme.quiet).frame(width: 40) }
+            if cut.unit == .percent { Text("\(100 - cut.value)%").monospacedDigit().foregroundStyle(ModaTheme.quiet).frame(width: 40, alignment: .trailing) }
         }
     }
 }

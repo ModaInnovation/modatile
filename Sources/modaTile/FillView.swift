@@ -92,7 +92,7 @@ struct FillView: View {
                 let locked = picker.locked.contains(index)
                 Button { picker.select(index) } label: {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 3).fill(active ? ModaTheme.tint : chosen ? ModaTheme.success.opacity(0.2) : ModaTheme.well)
+                        RoundedRectangle(cornerRadius: 3).fill(active ? ModaTheme.accentFill : chosen ? ModaTheme.success.opacity(0.2) : ModaTheme.well)
                         if min(frame.width, frame.height) > 12 {
                             if locked || chosen { Image(systemName: locked ? "lock.fill" : "checkmark") }
                             else { Text(String(index + 1)) }
