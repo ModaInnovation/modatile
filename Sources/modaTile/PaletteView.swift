@@ -44,8 +44,18 @@ final class PaletteBackdropView: NSVisualEffectView {
     }
 }
 
+// 子视图总是盖在父视图自己的 draw 之上，所以小格要画在毛玻璃之上的独立图层里。
+private final class PaletteCanvas: NSView {
+    var paint: (() -> Void)?
+    override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) { paint?() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 final class PaletteView: NSView {
     private let backdrop = PaletteBackdropView()
+    private let canvas = PaletteCanvas()
+    override var needsDisplay: Bool { didSet { if needsDisplay { canvas.needsDisplay = true } } }
     var selected: Tile? { didSet { needsDisplay = true } }
     var suggestion: Tile? { didSet { needsDisplay = true } }
     var hover: ((Tile?) -> Void)?
@@ -69,7 +79,13 @@ final class PaletteView: NSView {
         backdrop.autoresizingMask = [.width, .height]
         backdrop.frame = bounds
         backdrop.cornerRadius = style == .demo ? 12 : 16
-        addSubview(backdrop, positioned: .below, relativeTo: nil)
+        addSubview(backdrop)
+        canvas.autoresizingMask = [.width, .height]
+        canvas.frame = bounds
+        canvas.paint = { [weak self] in self?.drawContents() }
+        addSubview(canvas)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
     }
 
     @available(*, unavailable)
@@ -78,6 +94,15 @@ final class PaletteView: NSView {
     override func layout() {
         super.layout()
         backdrop.frame = bounds
+        canvas.frame = bounds
+    }
+
+    override func accessibilityLabel() -> String? { Action.layout.title }
+    override func accessibilityValue() -> Any? {
+        if let activeZone, contents.boards.indices.contains(activeZone.board) {
+            return "\(contents.boards[activeZone.board].title) · \(tr("区域 \(activeZone.zone + 1)", "Zone \(activeZone.zone + 1)"))"
+        }
+        return selected?.name
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -140,7 +165,7 @@ final class PaletteView: NSView {
     }
     override func mouseExited(with event: NSEvent) { hover?(nil) }
 
-    override func draw(_ dirtyRect: NSRect) {
+    private func drawContents() {
         let accent = ModaTheme.nsAccent
         let inactive = TileTheme.nsPaletteTileInactive
         let secondary = ModaTheme.nsQuiet

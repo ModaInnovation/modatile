@@ -20,7 +20,7 @@ enum ShortcutGroup: String, CaseIterable {
 
     var subtitle: String? {
         switch self {
-        case .basic: tr("1.5 秒内连按左/右半屏可循环切换 1/2 → 2/3 → 1/3。", "Press left/right half repeatedly within 1.5s to cycle 1/2 → 2/3 → 1/3.")
+        case .basic: tr("1.5 秒内连按左半屏或右半屏可循环切换 1/2 → 2/3 → 1/3。", "Press left/right half repeatedly within 1.5s to cycle 1/2 → 2/3 → 1/3.")
         case .quartersAndDisplays: nil
         case .panelsAndUndo: tr("按 Esc 取消录制，按退格键清除当前快捷键。", "Press Esc to cancel recording, or Delete to clear a shortcut.")
         }

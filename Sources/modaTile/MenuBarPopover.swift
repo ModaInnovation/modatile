@@ -288,6 +288,7 @@ struct MenuBarPopoverView: View {
         }
         .buttonStyle(TileGridButtonStyle())
         .disabled(target == nil)
+        .opacity(target == nil ? 0.4 : 1)
         .help(tip)
         .accessibilityLabel(tip)
     }

@@ -31,16 +31,6 @@ enum SettingsPage: String, CaseIterable, Hashable {
         }
     }
 
-    var subtitle: String? {
-        switch self {
-        case .layouts: tr("配置拖动触发、空位候选与窗口间距。", "Configure drag triggers, open zone suggestions, and spacing.")
-        case .custom: tr("编辑多区域布局模板与多显示器组合。", "Edit custom zone templates and multi-display groups.")
-        case .shortcuts: tr("直达分屏热键、四角与跨屏快捷键及面板撤销。", "Set direct tiling hotkeys, quarter and display actions, and panel shortcuts.")
-        case .general: nil
-        case .updates: nil
-        }
-    }
-
     var symbol: String {
         switch self {
         case .layouts: "rectangle.split.2x1"
@@ -83,8 +73,7 @@ struct SettingsView: View {
             appIcon: TileAssets.appIcon,
             items: navItems,
             selection: $app.page,
-            pageTitle: app.page.title,
-            pageSubtitle: app.page.subtitle
+            pageTitle: app.page.title
         ) {
             switch app.page {
             case .layouts:
@@ -134,11 +123,12 @@ private struct LayoutsPreferences: View {
                     onRestoreDefaults: { library.stripSelection = nil }
                 )
                     .id(ModaLocale.shared.language)
-                Instructions(keys: app.shortcuts, trigger: strip.count == 0 ? .off : app.trigger)
+                Instructions(keys: app.shortcuts, trigger: strip.count == 0 ? .off : app.trigger,
+                             snapsToEdges: snapsToEdges)
             }
         }
 
-        ModaSettingsSection(tr("布局与拖拽", "Layout & Dragging")) {
+        ModaSettingsSection(tr("布局与拖动", "Layout & dragging")) {
             ModaPermissionRow(
                 tr("窗口控制权限", "Window access"),
                 symbol: "hand.raised",
@@ -151,25 +141,12 @@ private struct LayoutsPreferences: View {
                 onRefresh: app.access == .full ? nil : { app.refresh() }
             )
             ModaSettingsDivider()
-            ModaSettingRow(tr("边缘与四角吸附", "Edge & corner snapping"), "rectangle.dashed", detail: tr("拖拽至左/右边缘半屏、四角四分屏、顶边中段滑出布局条。", "Drag to side edges for halves, corners for quarters, or top center for the strip.")) {
-                Toggle(tr("边缘与四角吸附", "Edge & corner snapping"), isOn: $app.edgeSnapEnabled)
-                    .labelsHidden()
-                    .accessibilityLabel(tr("边缘与四角吸附", "Edge & corner snapping"))
-            }
-            ModaSettingsDivider()
-            ModaSettingRow(tr("总是显示顶部布局条", "Always show top strip on drag"), "dock.arrow.up.rectangle", detail: tr("旧模式：拖动标题栏时立即弹出顶部布局条。", "Legacy mode: show the top layout strip immediately when dragging a title bar.")) {
-                Toggle(tr("总是显示顶部布局条", "Always show top strip on drag"), isOn: $app.alwaysShowStripOnDrag)
-                    .labelsHidden()
-                    .accessibilityLabel(tr("总是显示顶部布局条", "Always show top strip on drag"))
-            }
-            ModaSettingsDivider()
-            ModaSettingRow(tr("拖动时显示布局", "Show layouts while dragging"), "cursorarrow.motionlines") {
+            ModaSettingRow(tr("拖动时显示布局", "Show layouts while dragging"), "cursorarrow.motionlines", detail: triggerDetail) {
                 HStack(spacing: 8) {
                     Picker(tr("拖动时显示布局", "Show layouts while dragging"), selection: $app.trigger) {
                         ForEach(Trigger.allCases, id: \.self) { value in Text(value.label).tag(value) }
                     }
                     .labelsHidden()
-                    .frame(width: 158)
                     Button(tr("选择布局…", "Choose layouts…")) { choosing = true }
                         .buttonStyle(ActionStyle())
                         .popover(isPresented: $choosing, arrowEdge: .trailing) {
@@ -181,12 +158,29 @@ private struct LayoutsPreferences: View {
                 }
             }
             ModaSettingsDivider()
-            ModaSettingRow(tr("空位候选窗口", "Suggestions for open zones"), "rectangle.stack.badge.plus") {
+            ModaSettingRow(tr("总是显示顶部布局条", "Always show top strip on drag"), "dock.arrow.up.rectangle",
+                           detail: app.trigger == .automatic
+                               ? tr("开始拖动就显示布局条，不必先移到屏幕顶部。", "Show the strip as soon as you start dragging, without moving to the top first.")
+                               : automaticOnly) {
+                Toggle(tr("总是显示顶部布局条", "Always show top strip on drag"), isOn: $app.alwaysShowStripOnDrag)
+                    .labelsHidden()
+                    .accessibilityLabel(tr("总是显示顶部布局条", "Always show top strip on drag"))
+                    .disabled(app.trigger != .automatic)
+            }
+            ModaSettingsDivider()
+            ModaSettingRow(tr("边缘与四角吸附", "Edge & corner snapping"), "rectangle.dashed", detail: edgeDetail) {
+                Toggle(tr("边缘与四角吸附", "Edge & corner snapping"), isOn: $app.edgeSnapEnabled)
+                    .labelsHidden()
+                    .accessibilityLabel(tr("边缘与四角吸附", "Edge & corner snapping"))
+                    .disabled(!snapsToEdges)
+            }
+            ModaSettingsDivider()
+            ModaSettingRow(tr("空位候选窗口", "Suggestions for open zones"), "rectangle.stack.badge.plus",
+                           detail: tr("放好一扇窗口后，推荐其他窗口填入剩余区域。", "After you place a window, suggest others for the remaining zones.")) {
                 Picker(tr("空位候选窗口", "Suggestions for open zones"), selection: $app.fillMode) {
                     ForEach(FillMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
                 }
                 .labelsHidden()
-                .frame(width: 176)
             }
             if app.fillMode == .previews && !app.screenCaptureAccess {
                 HStack(spacing: 10) {
@@ -204,7 +198,7 @@ private struct LayoutsPreferences: View {
                 .padding(.bottom, 12)
             }
             ModaSettingsDivider()
-            ModaSettingRow(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"), "exclamationmark.bubble", detail: tr("默认静默贴合可用空间并轻提示；开启后弹出确认框。", "Silently fits available space with a toast by default.")) {
+            ModaSettingRow(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"), "exclamationmark.bubble", detail: tr("关闭时自动调整两扇窗口并提示。", "When off, both windows are adjusted automatically.")) {
                 Toggle(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"), isOn: $app.confirmMinSizeAdjustment)
                     .labelsHidden()
                     .accessibilityLabel(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"))
@@ -216,28 +210,23 @@ private struct LayoutsPreferences: View {
                         .font(.system(size: 12))
                         .monospacedDigit()
                         .foregroundStyle(ModaTheme.quiet)
-                    Slider(value: Binding(get: { Double(app.gap) }, set: { app.gap = Int($0) }), in: 0...32, step: 1)
-                        .frame(width: 145)
+                    Slider(value: Binding(get: { Double(app.gap) }, set: { app.gap = Int($0.rounded()) }), in: 0...32)
+                        .frame(width: 120)
                         .accessibilityLabel(tr("窗口间距", "Window spacing"))
-                }
-            }
-            HStack(spacing: 8) {
-                Spacer(minLength: 35)
-                Picker(tr("间距预设", "Spacing presets"), selection: Binding<SpacingPreset?>(
-                    get: { SpacingPreset(rawValue: app.gap) },
-                    set: { if let preset = $0 { app.gap = preset.rawValue } }
-                )) {
-                    ForEach(SpacingPreset.allCases, id: \.self) { preset in
-                        Text(preset.title).tag(Optional(preset))
+                    Picker(tr("窗口间距预设", "Window spacing presets"), selection: Binding<SpacingPreset?>(
+                        get: { SpacingPreset(rawValue: app.gap) },
+                        set: { if let preset = $0 { app.gap = preset.rawValue } }
+                    )) {
+                        if SpacingPreset(rawValue: app.gap) == nil {
+                            Text(tr("自定义", "Custom")).tag(nil as SpacingPreset?)
+                        }
+                        ForEach(SpacingPreset.allCases, id: \.self) { preset in
+                            Text(preset.title).tag(Optional(preset))
+                        }
                     }
+                    .labelsHidden()
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 340)
-                .accessibilityLabel(tr("窗口间距预设", "Window spacing presets"))
             }
-            .padding(.bottom, 12)
-            .padding(.trailing, 14)
         }
 
         if !app.message.isEmpty {
@@ -246,6 +235,29 @@ private struct LayoutsPreferences: View {
                 .foregroundStyle(ModaTheme.warning)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var snapsToEdges: Bool { app.trigger.snapsToEdges(alwaysShowStrip: app.alwaysShowStripOnDrag) }
+
+    private var automaticOnly: String {
+        tr("仅在「拖动时显示布局」设为「自动显示」时可用。", "Available when Show layouts while dragging is set to Automatic.")
+    }
+
+    private var triggerDetail: String {
+        switch app.trigger {
+        case .automatic where app.alwaysShowStripOnDrag: tr("拖动标题栏时显示布局条。", "Shows the strip while you drag a title bar.")
+        case .automatic: tr("拖到屏幕顶部中间时显示布局条。", "Shows the strip when you drag to the top center of the screen.")
+        case .off: tr("拖动窗口时不显示布局条，也不吸附边缘。", "Dragging shows no strip and does not snap to edges.")
+        default: tr("拖动时按住 \(app.trigger.label) 显示布局条。", "Hold \(app.trigger.label) while dragging to show the strip.")
+        }
+    }
+
+    private var edgeDetail: String {
+        if app.trigger != .automatic { return automaticOnly }
+        if app.alwaysShowStripOnDrag {
+            return tr("开启「总是显示顶部布局条」时不可用。", "Unavailable while the top strip is always shown.")
+        }
+        return tr("拖到左右边缘为半屏，四角为四分之一屏，顶边两侧为填满。", "Side edges give halves, corners give quarters, and the top edge beside the strip fills the screen.")
     }
 
     private var accessButton: String {
@@ -272,6 +284,7 @@ private struct LayoutsPreferences: View {
 
 private struct ShortcutPreferences: View {
     @ObservedObject var keys: Shortcuts
+    @ViewState private var resetting = false
 
     var body: some View {
         ForEach(ShortcutGroup.allCases, id: \.self) { group in
@@ -284,7 +297,8 @@ private struct ShortcutPreferences: View {
         }
 
         HStack(spacing: 12) {
-            if !keys.message.isEmpty {
+            // 单个快捷键的错误已在对应行内显示。
+            if !keys.message.isEmpty && keys.messageAction == nil && keys.editing == nil {
                 Label(keys.message, systemImage: "exclamationmark.circle.fill")
                     .font(.system(size: 12))
                     .foregroundStyle(ModaTheme.warning)
@@ -292,9 +306,15 @@ private struct ShortcutPreferences: View {
             }
             Spacer(minLength: 8)
             Button(tr("恢复默认", "Restore defaults")) {
-                keys.reset()
+                resetting = true
             }
             .buttonStyle(ActionStyle())
+            .alert(tr("恢复默认快捷键？", "Restore default shortcuts?"), isPresented: $resetting) {
+                Button(tr("恢复默认", "Restore defaults"), role: .destructive) { keys.reset() }
+                Button(tr("取消", "Cancel"), role: .cancel) {}
+            } message: {
+                Text(tr("你设置的快捷键会被替换。", "Your custom shortcuts will be replaced."))
+            }
         }
     }
 }
@@ -330,15 +350,15 @@ private struct GeneralPreferences: View {
 private enum SpacingPreset: Int, CaseIterable {
     case none = 0
     case compact = 6
-    case standard = 12
+    case standard = 10
     case relaxed = 20
 
     var title: String {
         switch self {
-        case .none: tr("无 (0)", "None (0)")
-        case .compact: tr("紧凑 (6)", "Compact (6)")
-        case .standard: tr("标准 (12)", "Standard (12)")
-        case .relaxed: tr("宽松 (20)", "Relaxed (20)")
+        case .none: tr("无", "None")
+        case .compact: tr("紧凑", "Compact")
+        case .standard: tr("标准", "Standard")
+        case .relaxed: tr("宽松", "Relaxed")
         }
     }
 }
@@ -475,12 +495,14 @@ private struct DemoPalette: NSViewRepresentable {
 private struct Instructions: View {
     @ObservedObject var keys: Shortcuts
     let trigger: Trigger
+    let snapsToEdges: Bool
 
     var body: some View {
         HStack(spacing: 7) {
             if trigger == .automatic {
                 Image(systemName: "cursorarrow.motionlines").accessibilityHidden(true)
-                Text(tr("拖动标题栏，松手放入顶部小格", "Drag a title bar to a zone at the top"))
+                Text(snapsToEdges ? tr("拖到屏幕顶部中间，在小格上松手", "Drag to a zone at the top center")
+                                  : tr("拖动标题栏，在小格上松手", "Drag a title bar and release over a zone"))
                 Spacer(minLength: 8)
             } else if trigger != .off {
                 KeyCap(text: trigger.label, compact: true)

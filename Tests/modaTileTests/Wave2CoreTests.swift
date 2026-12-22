@@ -110,6 +110,57 @@ struct Wave2CoreTests {
         #expect(history.undo.first?.desktopID == 10)
     }
 
+    @Test func resizedWindowIsRememberedAgainForRestore() {
+        var history = PlacementHistory()
+        let first = CGRect(x: 100, y: 100, width: 640, height: 480)
+        let resized = CGRect(x: 200, y: 150, width: 900, height: 600)
+        let left = CGRect(x: 0, y: 0, width: 720, height: 875)
+        let wide = CGRect(x: 0, y: 0, width: 960, height: 875)
+
+        history.record([placement(id: 7, before: first, after: left)], as: .placement)
+        // Cycling and small self-adjustments by the app keep the first free frame.
+        history.record([placement(id: 7, before: left.insetBy(dx: 2, dy: 2), after: wide)], as: .placement)
+        #expect(history.originalFrame(for: "cg:7") == first)
+        // Undo puts the window back at `left`; tiling again from there still keeps it.
+        history.finishUndo()
+        history.record([placement(id: 7, before: left, after: wide)], as: .placement)
+        #expect(history.originalFrame(for: "cg:7") == first)
+        // The user resized the tiled window by hand, so that is the size to return to.
+        history.record([placement(id: 7, before: resized, after: left)], as: .placement)
+        #expect(history.originalFrame(for: "cg:7") == resized)
+    }
+
+    @Test func pointerAtVeryTopStillSnaps() {
+        // AppKit reports y == frame.maxY when the pointer is pushed against the top of the screen.
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 200, y: 900), in: primary) == .tile(.fill))
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: 720, y: 900), in: primary) == .stripDock)
+        let upper = Display(id: 5, frame: CGRect(x: 0, y: 900, width: 1440, height: 900),
+                            visible: CGRect(x: 0, y: 900, width: 1440, height: 875), primaryTop: 900, key: "above")
+        #expect([upper, primary].first { $0.holds(CGPoint(x: 200, y: 900)) } == primary)
+    }
+
+    @Test func edgeSnappingNeedsAutomaticTriggerWithoutPermanentStrip() {
+        #expect(Trigger.automatic.snapsToEdges(alwaysShowStrip: false))
+        #expect(!Trigger.automatic.snapsToEdges(alwaysShowStrip: true))
+        #expect(!Trigger.shift.snapsToEdges(alwaysShowStrip: false))
+        #expect(!Trigger.off.snapsToEdges(alwaysShowStrip: false))
+    }
+
+    @Test func minimumSizeNoticeIgnoresCharacterGridRounding() {
+        let target = CGSize(width: 720, height: 875)
+        #expect(!CGSize(width: 714, height: 862).exceeds(target))
+        #expect(CGSize(width: 900, height: 875).exceeds(target))
+    }
+
+    @Test func restoreFrameFromDisconnectedDisplayStaysVisible() {
+        let onExternal = external.flipped(CGRect(x: 2000, y: 300, width: 800, height: 600))
+        let current = CGRect(x: 0, y: 25, width: 720, height: 875)
+        #expect(Display.reachable(onExternal, near: current, in: [primary, external], gap: 10) == onExternal)
+        let kept = Display.reachable(onExternal, near: current, in: [primary], gap: 10)
+        #expect(primary.workArea.contains(kept))
+        #expect(kept.size == onExternal.size)
+    }
+
     @Test func onboardingDoesNotPopupForDisabledLoginItem() {
         #expect(TileController.shouldShowOnboardingOnLaunch(hasCompletedOnboarding: true, access: .full) == false)
         #expect(TileController.shouldShowOnboardingOnLaunch(hasCompletedOnboarding: true, access: .limited) == false)

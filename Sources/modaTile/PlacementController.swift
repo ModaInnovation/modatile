@@ -25,6 +25,9 @@ enum Trigger: String, CaseIterable {
         if self == .automatic { return modifiers.isEmpty || modifiers == .shift }
         return self != .off && modifiers == flag
     }
+
+    // 布局条一开始拖动就出现时，不再检测屏幕边缘。设置页与拖动逻辑共用这一条件。
+    func snapsToEdges(alwaysShowStrip: Bool) -> Bool { self == .automatic && !alwaysShowStrip }
 }
 
 @MainActor
@@ -327,9 +330,7 @@ final class PlacementController {
                     let board = preset.map { Board($0, on: screen, gap: gap) }
                     history.record([result], as: .placement, continuing: board, zone: desired)
                 }
-                if !result.after.matches(desired, tolerance: 3) {
-                    showSmartFitHUD(on: screen)
-                }
+                if result.after.size.exceeds(desired.size) { showSmartFitHUD(on: screen) }
             } catch {
                 if token == sessionToken { report(error, app: app) }
             }
@@ -354,9 +355,7 @@ final class PlacementController {
                 if !result.after.matches(target.frame) {
                     history.record([result], as: .placement)
                 }
-                if !result.after.matches(desired, tolerance: 3) {
-                    showSmartFitHUD(on: screen)
-                }
+                if result.after.size.exceeds(desired.size) { showSmartFitHUD(on: screen) }
             } catch {
                 if token == sessionToken { report(error, app: app) }
             }
@@ -402,7 +401,8 @@ final class PlacementController {
                     feedback.show(tr("这扇窗口没有已保存的原始尺寸。", "No saved original size for this window."), on: Display.containing(target.frame, in: Display.current()))
                     return
                 }
-                let restoreSnapshot = Snapshot(window: target.window, frame: original, desktopID: target.desktopID)
+                let frame = Display.reachable(original, near: target.frame, in: Display.current(), gap: gap)
+                let restoreSnapshot = Snapshot(window: target.window, frame: frame, desktopID: target.desktopID)
                 try await windows.restore(restoreSnapshot)
                 history.clearOriginalFrame(for: key)
                 cycleState.reset()
@@ -415,7 +415,7 @@ final class PlacementController {
     private func showSmartFitHUD(on screen: Display?) {
         let hint = undoShortcut?().map { " · \($0) " + tr("撤销", "to undo") } ?? ""
         feedback.show(
-            tr("已贴合最小宽度\(hint)", "Fitted to minimum size\(hint)"),
+            tr("已按窗口最小尺寸放置\(hint)", "Fitted to minimum size\(hint)"),
             on: screen,
             tone: .info,
             actionTitle: canUndo ? tr("撤销", "Undo") : nil,
@@ -755,8 +755,8 @@ final class PlacementController {
         }
         guard !drag.checking else { return }
         let screens = Display.current()
-        guard let screen = screens.first(where: { $0.frame.contains(point) }) else { return }
-        let useLegacyImmediateStrip = alwaysShowStripOnDrag || trigger != .automatic
+        guard let screen = screens.first(where: { $0.holds(point) }) else { return }
+        let showsStripImmediately = !trigger.snapsToEdges(alwaysShowStrip: alwaysShowStripOnDrag)
         if drag.engaged {
             // 跨屏时同步更新 drag.display 并清理上一屏残留的 Dock/Edge 预览。
             if drag.transition(to: screen) {
@@ -765,7 +765,7 @@ final class PlacementController {
                     dockPanel.dismiss()
                 }
             }
-            if !useLegacyImmediateStrip {
+            if !showsStripImmediately {
                 if drag.cachedStripScreen != screen || drag.cachedStripGap != gap {
                     let contents = templates.strip(on: screen, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
                     let width = contents.geometry(style: .drag, maxWidth: screen.visible.width - 12, portrait: screen.visible.height > screen.visible.width).width
@@ -859,10 +859,10 @@ final class PlacementController {
             }
             let suggestion = await windows.suggestion(last, for: drag.original, on: screen, gap: gap)
             guard self.activeDrag === drag, !drag.cancelled, trigger.held(NSEvent.modifierFlags),
-                  NSEvent.pressedMouseButtons & 1 != 0, screen.frame.contains(NSEvent.mouseLocation) else { return }
+                  NSEvent.pressedMouseButtons & 1 != 0, screen.holds(NSEvent.mouseLocation) else { return }
             drag.engaged = true
             drag.display = screen
-            if useLegacyImmediateStrip {
+            if showsStripImmediately {
                 guard dockPanel.present(on: screen, gap: gap, suggestion: suggestion) else {
                     drag.startedUnderPanel = false
                     return
@@ -980,9 +980,7 @@ final class PlacementController {
                         history.record([result], as: .placement, continuing: board, zone: desired)
                         if token == sessionToken { shouldSuggest = true }
                     }
-                    if !result.after.matches(desired, tolerance: 3) {
-                        showSmartFitHUD(on: screen)
-                    }
+                    if result.after.size.exceeds(desired.size) { showSmartFitHUD(on: screen) }
                 }
             } catch let request as Adjustment {
                 if token == sessionToken {
@@ -1043,6 +1041,7 @@ final class PlacementController {
     func undo() {
         guard !isApplying else { return }
         guard let latest = history.undo.first else { cancel(); report(WindowProblem.expired); return }
+        cycleState.reset()
         let screens = Display.current()
         let token = transition(to: .applying)
         Task { [self] in

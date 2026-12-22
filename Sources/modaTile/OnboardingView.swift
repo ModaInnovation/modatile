@@ -23,7 +23,7 @@ struct OnboardingView: View {
             ModaOnboardingStep(
                 id: "tips",
                 title: tr("快速上手", "Quick setup"),
-                subtitle: tr("检查系统贴边冲突，并试按一下分屏快捷键。", "Check native tiling conflicts and try a tiling shortcut."),
+                subtitle: tr("检查是否与系统窗口平铺冲突，再试按一次分屏快捷键。", "Check native tiling conflicts and try a tiling shortcut."),
                 symbol: "rectangle.split.2x1.fill"
             ),
         ]
@@ -90,15 +90,15 @@ struct OnboardingView: View {
             if nativeTilingEnabled {
                 ModaInlineBanner(
                     tone: .info,
-                    message: tr("若拖动窗口时出现双重吸附框，建议在「系统设置 → 桌面与程序坞」中关闭「拖移窗口到屏幕边缘以拼贴」。", "If you see duplicate snap outlines while dragging, consider turning off \"Drag windows to screen edges to tile\" in System Settings → Desktop & Dock."),
-                    title: tr("检测到系统原生窗口贴边已开启", "macOS window edge tiling is enabled"),
+                    message: tr("若拖动窗口时出现双重吸附框，建议在「系统设置 → 桌面与程序坞」中关闭拖移窗口至屏幕边缘平铺的选项。", "If you see duplicate snap outlines while dragging, turn off the options for dragging windows to screen edges in System Settings → Desktop & Dock."),
+                    title: tr("系统自带的窗口平铺已开启", "macOS window edge tiling is enabled"),
                     actionTitle: tr("打开设置", "Open Settings"),
                     onAction: { NativeTilingDetector.openSystemSettings() }
                 )
             } else {
                 ModaInlineBanner(
                     tone: .success,
-                    message: tr("未检测到系统边缘贴边冲突，拖动吸附可顺畅工作。", "No native edge-tiling conflict detected.")
+                    message: tr("系统自带的边缘平铺已关闭，不会与拖动吸附冲突。", "No native edge-tiling conflict detected.")
                 )
             }
 
@@ -119,7 +119,7 @@ struct OnboardingView: View {
                 }
                 ModaSettingsDivider()
                 HStack(spacing: ModaSpacing.md) {
-                    Text(triedShortcut ? tr("很棒！更多快捷键可在设置中查看与自定义。", "Nice! Customize more shortcuts in Settings.") : tr("随时点击菜单栏图标也可 1-Click 分屏。", "You can also 1-click tile from the menu bar icon."))
+                    Text(triedShortcut ? tr("很棒！更多快捷键可在设置中查看与自定义。", "Nice! Customize more shortcuts in Settings.") : tr("也可以随时从菜单栏图标一键分屏。", "You can also tile in one click from the menu bar icon."))
                         .font(ModaTypography.caption)
                         .foregroundStyle(triedShortcut ? ModaTheme.success : ModaTheme.textSecondary)
                     Spacer()
