@@ -8,13 +8,9 @@ struct LayoutPreferences: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Picker(tr("自定义", "Custom"), selection: $displays) {
-                Text(tr("布局模板", "Templates")).tag(false)
-                Text(tr("显示器组合", "Display groups")).tag(true)
+            ModaSegmentedPicker(tr("自定义", "Custom"), selection: $displays, options: [false, true]) {
+                $0 ? tr("显示器组合", "Display groups") : tr("布局模板", "Templates")
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .fixedSize()
 
             ModaSettingsCard(paddingHorizontal: 14, paddingVertical: 14) {
                 if displays {
@@ -186,13 +182,14 @@ struct DisplayEditor: View {
     }
 
     private func layout(_ selection: Binding<UUID?>) -> some View {
-        Picker(tr("布局模板", "Template"), selection: selection) {
-            Text(Tile.fill.name).tag(nil as UUID?)
-            ForEach(library.saved) { item in Text(item.title).tag(Optional(item.id)) }
-            if let id = selection.wrappedValue, !library.saved.contains(where: { $0.id == id }) {
-                Text(tr("模板已删除", "Deleted template")).tag(Optional(id))
-            }
-        }.labelsHidden().frame(width: 182, alignment: .trailing)
+        let current = selection.wrappedValue
+        let deleted = current.map { id in !library.saved.contains { $0.id == id } } ?? false
+        return ModaMenuPicker(tr("布局模板", "Template"), selection: selection,
+                              options: [nil] + library.saved.map { Optional($0.id) } + (deleted ? [current] : [])) { id in
+            guard let id else { return Tile.fill.name }
+            return library.saved.first { $0.id == id }?.title ?? tr("模板已删除", "Deleted template")
+        }
+            .frame(width: 182, alignment: .trailing)
     }
 
     private func number(_ slot: ScreenSlot) -> some View {

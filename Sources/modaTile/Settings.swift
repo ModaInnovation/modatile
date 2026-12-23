@@ -143,10 +143,7 @@ private struct LayoutsPreferences: View {
             ModaSettingsDivider()
             ModaSettingRow(tr("拖动时显示布局", "Show layouts while dragging"), "cursorarrow.motionlines", detail: triggerDetail) {
                 HStack(spacing: 8) {
-                    Picker(tr("拖动时显示布局", "Show layouts while dragging"), selection: $app.trigger) {
-                        ForEach(Trigger.allCases, id: \.self) { value in Text(value.label).tag(value) }
-                    }
-                    .labelsHidden()
+                    ModaMenuPicker(tr("拖动时显示布局", "Show layouts while dragging"), selection: $app.trigger, options: Trigger.allCases) { $0.label }
                     Button(tr("选择布局…", "Choose layouts…")) { choosing = true }
                         .buttonStyle(ActionStyle())
                         .popover(isPresented: $choosing, arrowEdge: .trailing) {
@@ -177,10 +174,7 @@ private struct LayoutsPreferences: View {
             ModaSettingsDivider()
             ModaSettingRow(tr("空位候选窗口", "Suggestions for open zones"), "rectangle.stack.badge.plus",
                            detail: tr("放好一扇窗口后，推荐其他窗口填入剩余区域。", "After you place a window, suggest others for the remaining zones.")) {
-                Picker(tr("空位候选窗口", "Suggestions for open zones"), selection: $app.fillMode) {
-                    ForEach(FillMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
-                }
-                .labelsHidden()
+                ModaMenuPicker(tr("空位候选窗口", "Suggestions for open zones"), selection: $app.fillMode, options: FillMode.allCases) { $0.title }
             }
             if app.fillMode == .previews && !app.screenCaptureAccess {
                 HStack(spacing: 10) {
@@ -213,18 +207,11 @@ private struct LayoutsPreferences: View {
                     Slider(value: Binding(get: { Double(app.gap) }, set: { app.gap = Int($0.rounded()) }), in: 0...32)
                         .frame(width: 120)
                         .accessibilityLabel(tr("窗口间距", "Window spacing"))
-                    Picker(tr("窗口间距预设", "Window spacing presets"), selection: Binding<SpacingPreset?>(
+                    let preset = SpacingPreset(rawValue: app.gap)
+                    ModaMenuPicker(tr("窗口间距预设", "Window spacing presets"), selection: Binding<SpacingPreset?>(
                         get: { SpacingPreset(rawValue: app.gap) },
                         set: { if let preset = $0 { app.gap = preset.rawValue } }
-                    )) {
-                        if SpacingPreset(rawValue: app.gap) == nil {
-                            Text(tr("自定义", "Custom")).tag(nil as SpacingPreset?)
-                        }
-                        ForEach(SpacingPreset.allCases, id: \.self) { preset in
-                            Text(preset.title).tag(Optional(preset))
-                        }
-                    }
-                    .labelsHidden()
+                    ), options: (preset == nil ? [nil] : []) + SpacingPreset.allCases.map(Optional.some)) { $0?.title ?? tr("自定义", "Custom") }
                 }
             }
         }
