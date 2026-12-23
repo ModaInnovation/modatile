@@ -9,7 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ModaInnovation/modatile/releases/latest"><strong>Download for Mac</strong></a> ·
+  <a href="https://modainnovation.com/downloads/modatile"><strong>Download for Mac</strong></a> ·
+  <a href="https://modainnovation.com/modatile">Try the interactive demo</a> ·
   <a href="https://github.com/ModaInnovation/modatile/actions/workflows/macos.yml">Build history</a> ·
   <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
@@ -24,7 +25,7 @@ Drag a window by its title bar. A layout strip appears at the top of the display
 
 ## Installation
 
-1. [Download the latest DMG](https://github.com/ModaInnovation/modatile/releases/latest), open it and drag **modaTile** to **Applications**.
+1. Download the latest DMG from the [website](https://modainnovation.com/downloads/modatile) or [GitHub Releases](https://github.com/ModaInnovation/modatile/releases/latest), open it and drag **modaTile** to **Applications**.
 2. Open modaTile from **Applications**. The current release is self-signed and has not been notarized by Apple. If macOS blocks the first launch, go to **System Settings → Privacy & Security** and choose **Open Anyway** for modaTile.
 3. In **Settings → Layouts**, move the pointer over the sample layouts to try them. Press ⌃⌥T in the app you want to arrange. On macOS 27.3 and later, **Allow this app** requests access to that app and opens System Settings. If no prompt appears, add or select modaTile there and choose the app. On earlier versions, choose **Open System Settings**.
 

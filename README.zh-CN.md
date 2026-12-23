@@ -9,7 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ModaInnovation/modatile/releases/latest"><strong>下载 Mac 版</strong></a> ·
+  <a href="https://modainnovation.com/downloads/modatile/zh"><strong>下载 Mac 版</strong></a> ·
+  <a href="https://modainnovation.com/modatile/zh">在线体验</a> ·
   <a href="https://github.com/ModaInnovation/modatile/actions/workflows/macos.yml">构建记录</a> ·
   <a href="README.md" lang="en">English</a>
 </p>
@@ -24,7 +25,7 @@
 
 ## 安装和授权
 
-从 [GitHub Releases](https://github.com/ModaInnovation/modatile/releases/latest) 下载并打开 DMG，将 modaTile 拖入「应用程序」并启动。当前版本使用项目专用自签名证书，尚未通过 Apple 公证。若系统拦截首次启动，可在「系统设置 → 隐私与安全性」中确认「仍要打开」。
+从[官网](https://modainnovation.com/downloads/modatile/zh)或 [GitHub Releases](https://github.com/ModaInnovation/modatile/releases/latest) 下载并打开 DMG，将 modaTile 拖入「应用程序」并启动。当前版本使用项目专用自签名证书，尚未通过 Apple 公证。若系统拦截首次启动，可在「系统设置 → 隐私与安全性」中确认「仍要打开」。
 
 modaTile 常驻菜单栏，界面按「系统设置 → 通用 → 语言与地区」中的首选语言顺序，选用最靠前的中文或英文。中文使用简体，未匹配时使用英文。
 
