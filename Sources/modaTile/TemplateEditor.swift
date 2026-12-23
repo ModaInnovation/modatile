@@ -176,16 +176,18 @@ struct TemplateEditor: View {
             library.active.cuts[handle.id] = cut.setting(cut.position(in: handle.length), length: handle.length, unit: unit)
         })
         return HStack(spacing: 10) {
-            Picker(tr("分隔线", "Divider"), selection: $divider) {
-                ForEach(Array(library.active.geometry(in: area, gap: gap).dividers.enumerated()), id: \.element.id) { i, item in
-                    Text(tr("分隔线 \(i + 1)", "Divider \(i + 1)")).tag(item.id)
+            let dividers = library.active.geometry(in: area, gap: gap).dividers.map(\.id)
+            ModaMenuPicker(tr("分隔线", "Divider"), selection: $divider, options: dividers) { id in
+                let index = (dividers.firstIndex(of: id) ?? 0) + 1
+                return tr("分隔线 \(index)", "Divider \(index)")
+            }
+            ModaSegmentedPicker(tr("尺寸", "Sizing"), selection: unit, options: [.percent, .first, .second]) { unit in
+                switch unit {
+                case .percent: axis.leading + " %"
+                case .first: axis.leading + tr("（点）", " (pt)")
+                case .second: axis.trailing + tr("（点）", " (pt)")
                 }
-            }.labelsHidden().fixedSize()
-            Picker(tr("尺寸", "Sizing"), selection: unit) {
-                Text(axis.leading + " %").tag(Partition.Unit.percent)
-                Text(axis.leading + tr("（点）", " (pt)")).tag(Partition.Unit.first)
-                Text(axis.trailing + tr("（点）", " (pt)")).tag(Partition.Unit.second)
-            }.labelsHidden().pickerStyle(.segmented).fixedSize()
+            }
             Spacer(minLength: 0)
             TextField(tr("尺寸", "Size"), value: value, format: .number.grouping(.never))
                 .textFieldStyle(.roundedBorder).multilineTextAlignment(.trailing).frame(width: 61)
