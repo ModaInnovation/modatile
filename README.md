@@ -15,6 +15,8 @@
   <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
+Looking for a free, open-source **Rectangle or Magnet alternative**? See [how modaTile compares with both](https://modainnovation.com/compare/rectangle-alternative). It’s part of Moda, a free and open-source [Setapp alternative](https://github.com/ModaInnovation).
+
 Drag a window by its title bar. A layout strip appears at the top of the display. Move the pointer over a zone to preview the new position, then release the mouse. Try placing your browser in the left two-thirds of the screen. Drag Notes into the remaining third on the right.
 
 <p align="center">
@@ -26,7 +28,7 @@ Drag a window by its title bar. A layout strip appears at the top of the display
 ## Installation
 
 1. Download the latest DMG from the [website](https://modainnovation.com/downloads/modatile) or [GitHub Releases](https://github.com/ModaInnovation/modatile/releases/latest), open it and drag **modaTile** to **Applications**.
-2. Open modaTile from **Applications**. The current release is self-signed and has not been notarized by Apple. If macOS blocks the first launch, go to **System Settings → Privacy & Security** and choose **Open Anyway** for modaTile.
+2. Open modaTile from **Applications**. If macOS blocks the first launch, go to **System Settings → Privacy & Security** and choose **Open Anyway** for modaTile.
 3. In **Settings → Layouts**, move the pointer over the sample layouts to try them. Press ⌃⌥T in the app you want to arrange. On macOS 27.3 and later, **Allow this app** requests access to that app and opens System Settings. If no prompt appears, add or select modaTile there and choose the app. On earlier versions, choose **Open System Settings**.
 
 The permission appears under **Privacy & Security**. Its name depends on your macOS version.
@@ -140,3 +142,5 @@ The `macos-release` environment is restricted to release tags and uses `MODATILE
 ## License
 
 [Apache License 2.0](LICENSE)
+
+Other product names are trademarks of their owners. Moda Innovation isn’t affiliated with them.
