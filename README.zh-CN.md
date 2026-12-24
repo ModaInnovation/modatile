@@ -15,6 +15,8 @@
   <a href="README.md" lang="en">English</a>
 </p>
 
+modaTile 是免费开源的 **Rectangle、Magnet 平替**，可以看看[它们的对比](https://modainnovation.com/compare/rectangle-alternative/zh)。它属于 Moda 系列，一套免费开源的 [Setapp 平替](https://github.com/ModaInnovation)。
+
 拖动窗口标题栏，屏幕顶部会自动出现快捷布局条。把指针移到小格上，看到落位预览后松开鼠标，窗口就会移到选中的位置。试试把浏览器放在左侧 ⅔，再把备忘录放到右侧 ⅓。
 
 <p align="center">
@@ -25,7 +27,7 @@
 
 ## 安装和授权
 
-从[官网](https://modainnovation.com/downloads/modatile/zh)或 [GitHub Releases](https://github.com/ModaInnovation/modatile/releases/latest) 下载并打开 DMG，将 modaTile 拖入「应用程序」并启动。当前版本使用项目专用自签名证书，尚未通过 Apple 公证。若系统拦截首次启动，可在「系统设置 → 隐私与安全性」中确认「仍要打开」。
+从[官网](https://modainnovation.com/downloads/modatile/zh)或 [GitHub Releases](https://github.com/ModaInnovation/modatile/releases/latest) 下载并打开 DMG，将 modaTile 拖入「应用程序」并启动。若系统拦截首次启动，可在「系统设置 → 隐私与安全性」中确认「仍要打开」。
 
 modaTile 常驻菜单栏，界面按「系统设置 → 通用 → 语言与地区」中的首选语言顺序，选用最靠前的中文或英文。中文使用简体，未匹配时使用英文。
 
@@ -133,3 +135,5 @@ bash Tests/run.sh
 ## 许可证
 
 [Apache License 2.0](LICENSE)
+
+文中提到的其他产品名称是各自所有者的商标，与 Moda Innovation 没有关联。
