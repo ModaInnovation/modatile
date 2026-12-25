@@ -1,6 +1,8 @@
+import AppKit
 import ModaAppCore
 import ModaDesign
 import SwiftUI
+import UniformTypeIdentifiers
 
 // 名称只显示一次：输入框直接改名，右侧箭头切换到其他条目。
 struct NameSwitcher<Items: View>: View {
@@ -30,6 +32,9 @@ struct TemplateEditor: View {
     @ViewState private var cell = ""
     @ViewState private var divider = ""
     @ViewState private var deleting = false
+    @ViewState private var transferMessage = ""
+    @ViewState private var transferIsError = false
+    @ViewState private var preservedSelectionMessageID: UUID?
 
     var body: some View {
         let geometry = library.active.geometry(in: area, gap: gap)
@@ -44,6 +49,8 @@ struct TemplateEditor: View {
                 }
                 IconAction(title: tr("新建模板", "New template"), symbol: "plus", action: { library.add(copy: false) })
                 IconAction(title: tr("复制模板", "Duplicate template"), symbol: "doc.on.doc", action: { library.add(copy: true) })
+                IconAction(title: tr("导出模板 JSON", "Export templates JSON"), symbol: "square.and.arrow.up", action: exportTemplates)
+                IconAction(title: tr("导入模板 JSON", "Import templates JSON"), symbol: "square.and.arrow.down", action: importTemplates)
                 Spacer()
                 IconAction(title: tr("删除模板", "Delete template"), symbol: "trash", action: { deleting = true })
                     .disabled(library.saved.count == 1)
@@ -71,8 +78,22 @@ struct TemplateEditor: View {
                 Text(tr("分区超出了可用空间，请调整数值或间距。", "The zones exceed the available space. Adjust the size or spacing."))
                     .font(.callout).foregroundStyle(ModaTheme.warning)
             }
+            if !transferMessage.isEmpty {
+                Text(transferMessage)
+                    .font(.callout)
+                    .foregroundStyle(transferIsError ? ModaTheme.warning : ModaTheme.quiet)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .onChange(of: library.selection, initial: true) { selectFirst(in: ""); divider = "" }
+        .onChange(of: library.selection, initial: true) { _, next in
+            selectFirst(in: "")
+            divider = ""
+            if preservedSelectionMessageID == next {
+                preservedSelectionMessageID = nil
+            } else {
+                transferMessage = ""
+            }
+        }
         .alert(tr("删除当前模板？", "Delete this template?"), isPresented: $deleting) {
             Button(tr("删除", "Delete"), role: .destructive) { library.delete() }
             Button(tr("取消", "Cancel"), role: .cancel) {}
@@ -88,6 +109,26 @@ struct TemplateEditor: View {
     private func select(_ path: String) {
         cell = path
         divider = String(path.dropLast())
+    }
+
+    private func exportTemplates() {
+        let panel = NSSavePanel(); panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = "modatile-templates.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try library.exportJSON().write(to: url, options: .atomic)
+            transferIsError = false; transferMessage = tr("已导出 \(library.saved.count) 个模板。", "Exported \(library.saved.count) templates.")
+        } catch { transferIsError = true; transferMessage = error.localizedDescription }
+    }
+
+    private func importTemplates() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.json]; panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let data = try TemplateTransfer.loadImportData(from: url)
+            let result = try library.importJSON(data, duplicatePolicy: .rename)
+            preservedSelectionMessageID = result.imported.first?.id
+            transferIsError = false; transferMessage = tr("已导入 \(result.imported.count) 个模板。", "Imported \(result.imported.count) templates.")
+        } catch { transferIsError = true; transferMessage = error.localizedDescription }
     }
 
     private func selectFirst(in path: String) {

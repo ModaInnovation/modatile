@@ -106,6 +106,7 @@ private struct LayoutsPreferences: View {
     @ObservedObject var app: TileController
     @ObservedObject var library: Templates
     @ViewState private var choosing = false
+    @ViewState private var newExcludedID = ""
 
     private var screen: Display? {
         app.screens.first { $0.visible == app.editorArea } ?? app.screens.first
@@ -222,6 +223,8 @@ private struct LayoutsPreferences: View {
                 .foregroundStyle(ModaTheme.warning)
                 .fixedSize(horizontal: false, vertical: true)
         }
+
+        ExcludedAppsSection(store: app.workspaces, newID: $newExcludedID)
     }
 
     private var snapsToEdges: Bool { app.trigger.snapsToEdges(alwaysShowStrip: app.alwaysShowStripOnDrag) }
@@ -244,7 +247,7 @@ private struct LayoutsPreferences: View {
         if app.alwaysShowStripOnDrag {
             return tr("开启「总是显示顶部布局条」时不可用。", "Unavailable while the top strip is always shown.")
         }
-        return tr("拖到左右边缘为半屏，四角为四分之一屏，顶边两侧为填满。", "Side edges give halves, corners give quarters, and the top edge beside the strip fills the screen.")
+        return tr("拖到左右与底边为半屏，四角为四分之一屏，顶边两侧为填满。", "Left, right, and bottom edges give halves, corners give quarters, and the top edge beside the strip fills the screen.")
     }
 
     private var accessButton: String {
@@ -331,6 +334,53 @@ private struct GeneralPreferences: View {
             extraAttachmentsProvider: { contributor.diagnosticAttachments() }
         )
         .onAppear { loginItem.refresh() }
+    }
+}
+
+private struct ExcludedAppsSection: View {
+    @ObservedObject var store: WorkspaceStore
+    @Binding var newID: String
+
+    private var runningChoices: [(String, String)] {
+        let excluded = store.excludedSet; var seen = Set<String>()
+        return NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular, app.processIdentifier != getpid(),
+                  let id = app.bundleIdentifier.flatMap(WorkspaceStore.normalizeBundleID),
+                  !excluded.contains(id), seen.insert(id).inserted else { return nil }
+            return (id, app.localizedName ?? id)
+        }.sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
+    }
+
+    var body: some View {
+        ModaSettingsSection(tr("排除的 App", "Excluded apps"),
+                            subtitle: tr("列表中的 App 会跳过边缘吸附、快捷布局与工作区恢复。", "Excluded apps are skipped by edge snapping, quick layouts, and workspace profiles.")) {
+            HStack(spacing: 8) {
+                TextField(tr("输入 Bundle ID", "Enter bundle identifier"), text: $newID)
+                    .textFieldStyle(.roundedBorder).accessibilityLabel(tr("排除的 App Bundle ID", "Excluded app bundle identifier"))
+                Button(tr("添加", "Add")) { if store.addExcluded(newID) { newID = "" } }
+                    .buttonStyle(ActionStyle(size: .small)).disabled(WorkspaceStore.normalizeBundleID(newID) == nil)
+                Menu(tr("运行中", "Running")) {
+                    let choices = runningChoices
+                    if choices.isEmpty { Text(tr("暂无可添加的 App", "No eligible running apps")) }
+                    else { ForEach(choices, id: \.0) { item in Button(item.1) { _ = store.addExcluded(item.0) } } }
+                }.fixedSize()
+            }
+            if store.excludedBundleIDs.isEmpty {
+                ModaSettingsDivider()
+                Text(tr("尚未排除任何 App。", "No apps are excluded.")).font(.system(size: 12)).foregroundStyle(ModaTheme.quiet)
+            } else {
+                ForEach(store.excludedBundleIDs, id: \.self) { id in
+                    ModaSettingsDivider()
+                    HStack(spacing: 8) {
+                        let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { FileManager.default.displayName(atPath: $0.path) } ?? id
+                        Text(verbatim: name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                        Text(verbatim: id).font(.system(size: 11)).foregroundStyle(ModaTheme.quiet).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        IconAction(title: tr("移除", "Remove"), symbol: "minus.circle") { store.removeExcluded(id) }
+                    }
+                }
+            }
+        }
     }
 }
 

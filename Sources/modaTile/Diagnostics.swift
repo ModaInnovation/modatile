@@ -18,6 +18,8 @@ struct TileDiagnosticSnapshot: Equatable, Sendable {
     let fillMode: FillMode
     let windowGap: Int
     let loginItemEnabled: Bool
+    var workspaceProfileCount: Int = 0
+    var excludedAppCount: Int = 0
 
     static let empty = TileDiagnosticSnapshot(
         builtInPresetCount: LayoutPreset.allCases.count,
@@ -32,7 +34,9 @@ struct TileDiagnosticSnapshot: Equatable, Sendable {
         dragTrigger: .automatic,
         fillMode: .off,
         windowGap: 10,
-        loginItemEnabled: false
+        loginItemEnabled: false,
+        workspaceProfileCount: 0,
+        excludedAppCount: 0
     )
 }
 
@@ -94,6 +98,8 @@ struct TileDiagnosticContributor: DiagnosticContributor, @unchecked Sendable {
                     ("Open zone suggestions", snapshot.fillMode.rawValue),
                     ("Window spacing", "\(snapshot.windowGap)pt"),
                     ("Launch at login", snapshot.loginItemEnabled ? "enabled" : "disabled"),
+                    ("Workspace profiles", "\(snapshot.workspaceProfileCount)"),
+                    ("Excluded apps", "\(snapshot.excludedAppCount)"),
                 ]
             )
         ]

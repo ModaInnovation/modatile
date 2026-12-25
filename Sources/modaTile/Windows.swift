@@ -658,6 +658,75 @@ actor WindowService {
         }
     }
 
+    struct WorkspacePlaceResult: Sendable {
+        let placed: [Placement]
+        let failedCount: Int
+    }
+
+    func placeWorkspaceAssignments(_ entries: [Assignment], screens: [Display]) async -> WorkspacePlaceResult {
+        await serialize {
+            let desktop = DesktopWindow.current()
+            let ids = entries.map { $0.snapshot.desktopID ?? desktop.resolveID(for: $0.snapshot.window, frame: $0.snapshot.frame) }
+            let result = await placeWorkspaceAssignmentsUnlocked(
+                entries,
+                ids: ids,
+                screens: screens,
+                validateEntry: { snapshot, id in try await self.validate(snapshot, id: id) },
+                moveEntry: { snapshot, zone in
+                    try await self.move(snapshot, to: zone.frame, tile: .fill, display: zone.display, within: zone.display.workArea)
+                }
+            )
+            return WorkspacePlaceResult(placed: await identify(result.placed), failedCount: result.failedCount)
+        }
+    }
+
+    func placeWorkspaceAssignmentsForTesting(
+        _ entries: [Assignment],
+        screens: [Display],
+        validateEntry: (Snapshot, CGWindowID?) async throws -> Void,
+        moveEntry: (Snapshot, Zone) async throws -> Placement
+    ) async -> WorkspacePlaceResult {
+        await serialize {
+            await placeWorkspaceAssignmentsUnlocked(
+                entries,
+                ids: entries.map(\.snapshot.desktopID),
+                screens: screens,
+                validateEntry: validateEntry,
+                moveEntry: moveEntry
+            )
+        }
+    }
+
+    private func placeWorkspaceAssignmentsUnlocked(
+        _ entries: [Assignment],
+        ids: [CGWindowID?],
+        screens: [Display],
+        validateEntry: (Snapshot, CGWindowID?) async throws -> Void,
+        moveEntry: (Snapshot, Zone) async throws -> Placement
+    ) async -> WorkspacePlaceResult {
+        var usedWindows: [WindowRef] = []
+        var completed: [Placement] = []
+        var failedCount = 0
+        for (index, entry) in entries.enumerated() {
+            guard !usedWindows.contains(entry.snapshot.window) else {
+                failedCount += 1
+                continue
+            }
+            usedWindows.append(entry.snapshot.window)
+            do {
+                try await validateEntry(entry.snapshot, ids[index])
+                var result = try await moveEntry(entry.snapshot, entry.zone)
+                result.desktopID = ids[index]
+                result.requiredDisplays = entry.zone.screens
+                result.trackSource(in: screens)
+                completed.append(result)
+            } catch {
+                failedCount += 1
+            }
+        }
+        return WorkspacePlaceResult(placed: completed, failedCount: failedCount)
+    }
+
     func placeZones(_ entries: [Assignment], afterDrag: Bool = false, screens: [Display],
                     anchoredBy anchor: Placement? = nil) async throws -> [Placement] {
         try await serialize {

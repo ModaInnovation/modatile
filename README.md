@@ -56,7 +56,7 @@ modaTile follows the order of **Preferred Languages** in **System Settings → G
 | Cancel | Press Esc to dismiss the panel. During a drag, release the mouse after Esc to restore the original position. |
 | Undo | Press ⌃⌥Z or choose **Undo last placement** in the menu bar. If you moved the window manually afterward, modaTile keeps its new position. |
 
-Choose from 13 positions across **Halves**, **Wide left**, **Wide right**, **Stack**, **Quarters** and **Fill**. Stack comes first on portrait displays. Exit full screen before tiling. For apps with a custom title bar, drag an empty part of the bar or press ⌃⌥T.
+Choose from 16 positions across **Halves**, **Wide left**, **Wide right**, **Thirds** (first, center and last third), **Stack**, **Quarters** and **Fill**. Stack comes first on portrait displays. Dragging to the left, right or bottom edge snaps to that half, corners snap to quarters and the top edge beside the strip fills the screen. Moving a window to another display scales its position and size proportionally within the target display's usable area. Exit full screen before tiling. For apps with a custom title bar, drag an empty part of the bar or press ⌃⌥T.
 
 A blue dot suggests a complementary zone when the second window has fit that size. For unknown sizes, select a zone to try it. If an app's minimum size would close the gap, modaTile puts the second window back and offers a preview of an adjusted split. Confirm to resize both windows, or press Esc to cancel. If the windows need more width, try stacking them. ⌃⌥Z undoes a confirmed adjustment for both windows.
 
@@ -82,7 +82,7 @@ modaTile reports how many windows returned and why others were skipped. It skips
   <img src="Docs/custom-en.webp" width="560" alt="The Development template with a 70% left pane and a right column split into 40% and 60% zones.">
 </p>
 
-In **Settings → Custom**, select a zone to split it horizontally or vertically. Drag a divider or enter a percentage or a fixed size in points for either side. Swap the two sides or merge a whole branch. Changes are saved on this Mac. The Development template gives the left window 70% of the usable width and divides the remaining column 40% above and 60% below, after spacing.
+In **Settings → Custom**, select a zone to split it horizontally or vertically. Drag a divider or enter a percentage or a fixed size in points for either side. Swap the two sides or merge a whole branch. Changes are saved on this Mac. Use the Export and Import buttons in the template toolbar to share versioned JSON files; imports validate coordinates and partition rules and rename duplicates instead of overwriting built-in or existing layouts. The Development template gives the left window 70% of the usable width and divides the remaining column 40% above and 60% below, after spacing.
 
 In **Settings → Layouts → Choose layouts…**, select the presets, saved templates and display groups you want in the top strip. Each group shows its zones on the current display when its screens are connected. Changes are saved automatically. **Clear** hides the strip, and **Restore defaults** brings back the presets and the current layout. ⌃⌥T still opens the full panel.
 
@@ -101,6 +101,18 @@ Press ⌃⌥T, then L. Choose a group from the menu, or use **All displays** wit
 When an external display is unplugged or wakes, the current layout panel closes and modaTile refreshes the connected displays. Group undo restores windows on displays that remain available and keeps windows from the missing display in the undo record. After reconnecting the display, press ⌃⌥Z again to continue when those windows are still at their placed positions.
 
 Each display normally gets its own zones. To deliberately span adjacent screens, mark both as **Span** and choose a canvas template. This requires a continuous horizontal or vertical strip of usable screen space and macOS “Displays have separate Spaces” turned off. Independent layouts work with either setting.
+
+### Workspace profiles & excluded apps
+
+In **Settings → Custom → Workspaces**, capture your currently visible standard windows as a persistent profile keyed by app bundle identifier and display. Apply saved profiles or templates from the menu bar popover, and capture a new profile in one click.
+
+In **Settings → Layouts → Excluded apps**, add apps by bundle identifier or from the running-apps menu. Excluded apps are skipped by edge snapping, quick layouts, multi-window suggestions and workspace profiles.
+
+### URL scheme & Shortcuts
+
+Automate modaTile with the `modatile://` URL scheme: `modatile://snap/<zone>` (for example `left`, `center-third` or `left-two-thirds`), `modatile://template/<id-or-slug>`, `modatile://profile/<id-or-slug>` and `modatile://undo`. Invalid commands, unknown zones, path traversal tokens and oversized URLs are rejected.
+
+The same actions are available in Apple Shortcuts via App Intents (**Snap Active Window**, **Apply Layout Template**, **Apply Workspace Profile** and **Undo Last Window Placement**).
 
 ### Compare two windows
 

@@ -128,6 +128,10 @@ enum EdgeSnapDetector {
         if pointer.x >= visible.maxX - edgeThreshold {
             return rightSeam ? nil : .tile(.right)
         }
+        // Bottom edge (12pt, including Dock band below visible.minY) unless touching an internal seam.
+        if pointer.y <= visible.minY + edgeThreshold {
+            return bottomSeam ? nil : .tile(.bottom)
+        }
 
         return nil
     }

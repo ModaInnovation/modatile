@@ -2,13 +2,14 @@ import AppKit
 import ModaAppCore
 
 enum LayoutPreset: String, CaseIterable, Codable, Sendable {
-    case halves, wideLeft, wideRight, stack, quarters, fill
+    case halves, wideLeft, wideRight, thirds, stack, quarters, fill
 
     var tiles: [Tile] {
         switch self {
         case .halves: [.left, .right]
         case .wideLeft: [.wideLeft, .narrowRight]
         case .wideRight: [.narrowLeft, .wideRight]
+        case .thirds: [.firstThird, .centerThird, .lastThird]
         case .stack: [.top, .bottom]
         case .quarters: [.topLeft, .topRight, .bottomLeft, .bottomRight]
         case .fill: [.fill]
@@ -18,8 +19,9 @@ enum LayoutPreset: String, CaseIterable, Codable, Sendable {
     var title: String { tiles[0].groupName }
 }
 
-enum Tile: Int, CaseIterable {
+enum Tile: Int, CaseIterable, Sendable {
     case left, right, wideLeft, narrowRight, narrowLeft, wideRight
+    case firstThird, centerThird, lastThird
     case top, bottom, topLeft, topRight, bottomLeft, bottomRight, fill, center
 
     static let groups = LayoutPreset.allCases.map(\.tiles)
@@ -28,6 +30,7 @@ enum Tile: Int, CaseIterable {
         case .left, .right: tr("左右", "Halves")
         case .wideLeft, .narrowRight: tr("左宽", "Wide left")
         case .narrowLeft, .wideRight: tr("右宽", "Wide right")
+        case .firstThird, .centerThird, .lastThird: tr("三栏", "Thirds")
         case .top, .bottom: tr("上下", "Stack")
         case .fill, .center: name
         default: tr("四角", "Quarters")
@@ -42,6 +45,9 @@ enum Tile: Int, CaseIterable {
         case .narrowRight: tr("右侧 ⅓", "Right ⅓")
         case .narrowLeft: tr("左侧 ⅓", "Left ⅓")
         case .wideRight: tr("右侧 ⅔", "Right ⅔")
+        case .firstThird: tr("左栏 ⅓", "First third")
+        case .centerThird: tr("中栏 ⅓", "Center third")
+        case .lastThird: tr("右栏 ⅓", "Last third")
         case .top: tr("上半屏", "Top half")
         case .bottom: tr("下半屏", "Bottom half")
         case .topLeft: tr("左上角", "Top left")
@@ -51,6 +57,26 @@ enum Tile: Int, CaseIterable {
         case .fill: tr("填满", "Fill")
         case .center: tr("居中", "Center")
         }
+    }
+
+    private static let slugTable: [Tile: String] = [
+        .left: "left", .right: "right", .wideLeft: "left-two-thirds", .narrowRight: "narrow-right",
+        .narrowLeft: "narrow-left", .wideRight: "right-two-thirds", .firstThird: "first-third",
+        .centerThird: "center-third", .lastThird: "last-third", .top: "top", .bottom: "bottom",
+        .topLeft: "top-left", .topRight: "top-right", .bottomLeft: "bottom-left",
+        .bottomRight: "bottom-right", .fill: "fill", .center: "center",
+    ]
+    private static let slugAliases: [String: Tile] = [
+        "left-half": .left, "right-half": .right, "top-half": .top, "bottom-half": .bottom,
+        "maximize": .fill, "wide-left": .wideLeft, "first-two-thirds": .wideLeft,
+        "wide-right": .wideRight, "last-two-thirds": .wideRight,
+        "left-third": .firstThird, "middle-third": .centerThird, "right-third": .lastThird,
+    ]
+    var slug: String { Self.slugTable[self] ?? "fill" }
+
+    static func fromSlug(_ raw: String) -> Tile? {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return slugTable.first(where: { $0.value == key })?.key ?? slugAliases[key]
     }
 
     var pair: Tile? {
@@ -82,7 +108,7 @@ enum Tile: Int, CaseIterable {
 
     var rightAligned: Bool {
         switch self {
-        case .right, .wideRight, .narrowRight, .topRight, .bottomRight: true
+        case .right, .wideRight, .narrowRight, .lastThird, .topRight, .bottomRight: true
         default: false
         }
     }
@@ -99,6 +125,17 @@ enum Tile: Int, CaseIterable {
             let x = (area.midX - width / 2).rounded()
             let y = (area.midY - height / 2).rounded()
             return CGRect(x: x, y: y, width: width, height: height)
+        }
+        if self == .firstThird || self == .centerThird || self == .lastThird {
+            let available = max(0, area.width - padding * 2)
+            let third = max(1, (available / 3).rounded())
+            let centerX = area.minX + third + padding
+            let lastX = area.maxX - third
+            switch self {
+            case .firstThird: return CGRect(x: area.minX, y: area.minY, width: third, height: area.height)
+            case .centerThird: return CGRect(x: centerX, y: area.minY, width: max(1, lastX - padding - centerX), height: area.height)
+            default: return CGRect(x: lastX, y: area.minY, width: third, height: area.height)
+            }
         }
         let share: CGFloat
         switch self {
@@ -123,6 +160,7 @@ enum Tile: Int, CaseIterable {
             case .top, .bottom: return direction == .up ? .top : .bottom
             case .topLeft, .bottomLeft: return direction == .up ? .topLeft : .bottomLeft
             case .topRight, .bottomRight: return direction == .up ? .topRight : .bottomRight
+            case .firstThird, .centerThird, .lastThird: return self
             default: return pair ?? (direction == .up ? .topRight : .bottomRight)
             }
         case .left, .right:
@@ -293,14 +331,19 @@ struct Display: Equatable {
 
     static func movedFrame(_ frame: CGRect, from source: Display, to target: Display, gap: CGFloat) -> CGRect {
         let src = source.workArea
-        let dst = target.workArea.insetBy(dx: gap, dy: gap)
-        guard src.width > 0, src.height > 0, dst.width > 0, dst.height > 0 else { return dst }
+        let dstWork = target.workArea
+        let padding = max(0, min(gap.rounded(), floor(min(dstWork.width, dstWork.height) / 6)))
+        let dst = dstWork.insetBy(dx: padding, dy: padding)
+        guard src.width > 0, src.height > 0, dst.width > 0, dst.height > 0,
+              frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite else {
+            return dst.integral
+        }
         let relX = (frame.minX - src.minX) / src.width
         let relY = (frame.minY - src.minY) / src.height
-        let width = min(frame.width, dst.width)
-        let height = min(frame.height, dst.height)
-        let x = max(dst.minX, min(dst.minX + relX * dst.width, dst.maxX - width))
-        let y = max(dst.minY, min(dst.minY + relY * dst.height, dst.maxY - height))
+        let width = min(max(1, (max(0, frame.width) / src.width * dstWork.width).rounded()), dst.width)
+        let height = min(max(1, (max(0, frame.height) / src.height * dstWork.height).rounded()), dst.height)
+        let x = max(dst.minX, min((dstWork.minX + relX * dstWork.width).rounded(), dst.maxX - width))
+        let y = max(dst.minY, min((dstWork.minY + relY * dstWork.height).rounded(), dst.maxY - height))
         return CGRect(x: x, y: y, width: width, height: height).integral
     }
 }
