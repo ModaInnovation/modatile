@@ -7,8 +7,9 @@ struct NormalizedZone: Codable, Equatable, Sendable {
     func isValid() -> Bool {
         guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               x.isFinite, y.isFinite, width.isFinite, height.isFinite else { return false }
-        return x >= 0 && y >= 0 && width > 0 && height > 0 &&
-            width <= 1 && height <= 1 && x + width <= 1.0001 && y + height <= 1.0001
+        return x >= 0 && y >= 0 && x <= 1 && y <= 1 &&
+            width > 0 && height > 0 && width <= 1 && height <= 1 &&
+            x + width <= 1 && y + height <= 1
     }
 
     func overlaps(_ other: NormalizedZone) -> Bool {
@@ -28,7 +29,7 @@ struct TemplateExportBundle: Codable, Equatable, Sendable {
 
 enum TemplateTransferError: LocalizedError, Equatable, Sendable {
     case payloadTooLarge, invalidJSON, unsupportedVersion(Int), emptyPayload, tooManyTemplates
-    case invalidTemplateID, invalidTemplateName, invalidCuts, invalidZones, duplicateName(String), builtInConflict
+    case invalidTemplateID, duplicateID(String), invalidTemplateName, invalidCuts, invalidZones, duplicateName(String), builtInConflict
 
     var errorDescription: String? {
         switch self {
@@ -38,6 +39,7 @@ enum TemplateTransferError: LocalizedError, Equatable, Sendable {
         case .emptyPayload: tr("文件中没有模板。", "The file contains no templates.")
         case .tooManyTemplates: tr("模板数量超出上限（最多 64 个）。", "Too many templates (max 64).")
         case .invalidTemplateID: tr("模板 ID 无效。", "Invalid template ID.")
+        case .duplicateID(let id): tr("存在重复模板 ID：\(id)。", "Duplicate template ID: \(id).")
         case .invalidTemplateName: tr("模板名称为空、过长或包含无效字符。", "Template name is empty, too long, or contains invalid characters.")
         case .invalidCuts: tr("模板分割规则无效。", "Template partition rules are invalid.")
         case .invalidZones: tr("模板归一化区域无效或存在重叠。", "Template normalized zones are invalid or overlap.")
@@ -56,9 +58,12 @@ struct TemplateImportResult: Equatable, Sendable {
 extension Template {
     func normalizedZones() -> [NormalizedZone] {
         var result: [NormalizedZone] = []
-        func visit(_ path: String, x: Double, y: Double, w: Double, h: Double) {
+        func visit(_ path: String, minX: Double, minY: Double, maxX: Double, maxY: Double) {
             guard let cut = cuts[path] else {
-                result.append(NormalizedZone(id: path.isEmpty ? "root" : path, x: x, y: y, width: w, height: h))
+                var w = maxX - minX, h = maxY - minY
+                while minX + w > 1 { w = w.nextDown }
+                while minY + h > 1 { h = h.nextDown }
+                result.append(NormalizedZone(id: path.isEmpty ? "root" : path, x: minX, y: minY, width: w, height: h))
                 return
             }
             let raw = switch cut.unit {
@@ -68,14 +73,16 @@ extension Template {
             }
             let ratio = min(0.99, max(0.01, raw))
             if cut.axis == .columns {
-                visit(path + "0", x: x, y: y, w: w * ratio, h: h)
-                visit(path + "1", x: x + w * ratio, y: y, w: w * (1 - ratio), h: h)
+                let splitX = minX + (maxX - minX) * ratio
+                visit(path + "0", minX: minX, minY: minY, maxX: splitX, maxY: maxY)
+                visit(path + "1", minX: splitX, minY: minY, maxX: maxX, maxY: maxY)
             } else {
-                visit(path + "0", x: x, y: y, w: w, h: h * ratio)
-                visit(path + "1", x: x, y: y + h * ratio, w: w, h: h * (1 - ratio))
+                let splitY = minY + (maxY - minY) * ratio
+                visit(path + "0", minX: minX, minY: minY, maxX: maxX, maxY: splitY)
+                visit(path + "1", minX: minX, minY: splitY, maxX: maxX, maxY: maxY)
             }
         }
-        visit("", x: 0, y: 0, w: 1, h: 1)
+        visit("", minX: 0, minY: 0, maxX: 1, maxY: 1)
         return result
     }
 }
@@ -95,6 +102,16 @@ enum TemplateTransfer {
         return try encoder.encode(TemplateExportBundle(schemaVersion: currentSchemaVersion, templates: items))
     }
 
+    static func loadImportData(from url: URL) throws -> Data {
+        let resolved = url.resolvingSymlinksInPath()
+        let values = try resolved.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true else { throw TemplateTransferError.invalidJSON }
+        guard (values.fileSize ?? 0) <= maxPayloadBytes else { throw TemplateTransferError.payloadTooLarge }
+        let data = try Data(contentsOf: resolved)
+        guard data.count <= maxPayloadBytes else { throw TemplateTransferError.payloadTooLarge }
+        return data
+    }
+
     static func decodeAndValidate(_ data: Data) throws -> [Template] {
         guard data.count <= maxPayloadBytes else { throw TemplateTransferError.payloadTooLarge }
         guard let bundle = try? JSONDecoder().decode(TemplateExportBundle.self, from: data) else {
@@ -103,12 +120,13 @@ enum TemplateTransfer {
         guard bundle.schemaVersion == currentSchemaVersion else { throw TemplateTransferError.unsupportedVersion(bundle.schemaVersion) }
         guard !bundle.templates.isEmpty else { throw TemplateTransferError.emptyPayload }
         guard bundle.templates.count <= maxTemplateCount else { throw TemplateTransferError.tooManyTemplates }
-        var seenNames = Set<String>(), decoded: [Template] = []
+        var seenIDsInBundle = Set<UUID>(), seenNames = Set<String>(), decoded: [Template] = []
         let forbidden = CharacterSet.controlCharacters.union(.newlines)
         for item in bundle.templates {
             guard let uuid = UUID(uuidString: item.id.trimmingCharacters(in: .whitespacesAndNewlines)) else {
                 throw TemplateTransferError.invalidTemplateID
             }
+            guard seenIDsInBundle.insert(uuid).inserted else { throw TemplateTransferError.duplicateID(uuid.uuidString) }
             let name = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, name.count <= maxNameLength, name.rangeOfCharacter(from: forbidden) == nil else {
                 throw TemplateTransferError.invalidTemplateName
@@ -142,6 +160,7 @@ enum TemplateTransfer {
         if duplicatePolicy == .reject {
             for item in candidates {
                 if item.id == Template.development.id { throw TemplateTransferError.builtInConflict }
+                if existingIDs.contains(item.id) { throw TemplateTransferError.duplicateID(item.id.uuidString) }
                 if existingNames.contains(item.title.lowercased()) { throw TemplateTransferError.duplicateName(item.title) }
             }
         }
@@ -168,6 +187,6 @@ enum TemplateTransfer {
         if let uuid = UUID(uuidString: trimmed), let byID = saved.first(where: { $0.id == uuid }) { return byID }
         if lowered == "development", let dev = saved.first(where: { $0.id == Template.development.id }) { return dev }
         let slug = DeepLinkRouter.slugify(trimmed)
-        return saved.first { $0.title.lowercased() == lowered || DeepLinkRouter.slugify($0.title) == slug }
+        return saved.first { $0.title.lowercased() == lowered || (!slug.isEmpty && DeepLinkRouter.slugify($0.title) == slug) }
     }
 }

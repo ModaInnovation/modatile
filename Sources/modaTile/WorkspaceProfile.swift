@@ -46,13 +46,16 @@ struct WorkspaceApplyPlan: Sendable {
 }
 
 struct WorkspaceApplySummary: Equatable, Sendable {
-    let placedCount: Int, unmatchedCount: Int, skippedExcludedCount: Int, profileTitle: String
+    let placedCount: Int, unmatchedCount: Int, skippedExcludedCount: Int
+    var failedCount: Int = 0
+    let profileTitle: String
 
     var message: String {
         var parts = [tr("已应用「\(profileTitle)」：放置 \(placedCount) 扇窗口。",
                         "Applied \"\(profileTitle)\": placed \(placedCount) \(placedCount == 1 ? "window" : "windows").")]
         if unmatchedCount > 0 { parts.append(tr("未匹配 \(unmatchedCount) 条规则。", "Unmatched rules: \(unmatchedCount).")) }
         if skippedExcludedCount > 0 { parts.append(tr("已跳过 \(skippedExcludedCount) 个排除的 App。", "Skipped excluded apps: \(skippedExcludedCount).")) }
+        if failedCount > 0 { parts.append(tr("有 \(failedCount) 扇窗口未能放置。", "Failed to place: \(failedCount).")) }
         return parts.joined(separator: " ")
     }
 }
@@ -123,20 +126,41 @@ struct WorkspaceProfile: Codable, Equatable, Identifiable, Sendable {
 }
 
 extension WindowService {
-    func visibleStandardWindows(screens: [Display], excludedBundleIDs: Set<String> = []) throws -> [CapturedWindow] {
+    func visibleStandardWindows(
+        screens: [Display],
+        excludedBundleIDs: Set<String> = [],
+        accessProvider: @Sendable () -> AccessibilityAccess = { AccessibilityAccess.current() }
+    ) async throws -> [CapturedWindow] {
+        let access = accessProvider()
+        guard access != .basic else { throw WindowProblem.permission }
         let excluded = Set(excludedBundleIDs.compactMap(WorkspaceStore.normalizeBundleID))
         let visible = DesktopWindow.current().filter { Display.containing($0.frame, in: screens) != nil }
         let visibleByID = Dictionary(visible.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
-        let access = AccessibilityAccess.current()
-        var seen = Set<pid_t>(), collected: [(Int, CapturedWindow)] = []
-        for pid in visible.map(\.pid) where seen.insert(pid).inserted {
-            guard let running = NSRunningApplication(processIdentifier: pid),
-                  let id = running.bundleIdentifier.flatMap(WorkspaceStore.normalizeBundleID) else { continue }
-            let entries = try scan(pid: pid, excluding: nil, visible: visible, visibleByID: visibleByID, access: access, excludedBundleIDs: excluded)
-            for (index, snapshot) in entries {
-                guard let display = Display.containing(snapshot.frame, in: screens) else { continue }
-                collected.append((index, CapturedWindow(snapshot: snapshot, bundleIdentifier: id, appName: running.localizedName ?? id, display: display)))
+        var seen = Set<pid_t>()
+        let targets: [(pid: pid_t, bundleID: String, appName: String)] = visible.compactMap { item in
+            guard seen.insert(item.pid).inserted,
+                  let running = NSRunningApplication(processIdentifier: item.pid),
+                  let id = running.bundleIdentifier.flatMap(WorkspaceStore.normalizeBundleID),
+                  !excluded.contains(id) else { return nil }
+            return (item.pid, id, running.localizedName ?? id)
+        }
+        var collected: [(Int, CapturedWindow)] = []
+        try await withThrowingTaskGroup(of: [(Int, CapturedWindow)].self) { group in
+            for (offset, target) in targets.enumerated() {
+                try Task.checkCancellation()
+                if offset >= 6, let batch = try await group.next() {
+                    collected.append(contentsOf: batch)
+                }
+                group.addTask { [self] in
+                    let entries = try scan(pid: target.pid, excluding: nil, visible: visible,
+                                           visibleByID: visibleByID, access: access, excludedBundleIDs: excluded)
+                    return entries.compactMap { index, snapshot in
+                        guard let display = Display.containing(snapshot.frame, in: screens) else { return nil }
+                        return (index, CapturedWindow(snapshot: snapshot, bundleIdentifier: target.bundleID, appName: target.appName, display: display))
+                    }
+                }
             }
+            for try await batch in group { collected.append(contentsOf: batch) }
         }
         return collected.sorted { $0.0 < $1.0 }.map(\.1)
     }
@@ -183,7 +207,7 @@ extension WindowService {
         let t = query.trimmingCharacters(in: .whitespacesAndNewlines), l = t.lowercased(), s = DeepLinkRouter.slugify(t)
         guard !t.isEmpty else { return nil }
         if let u = UUID(uuidString: t), let p = profiles.first(where: { $0.id == u }) { return p }
-        return profiles.first { $0.title.lowercased() == l || DeepLinkRouter.slugify($0.title) == s }
+        return profiles.first { $0.title.lowercased() == l || (!s.isEmpty && DeepLinkRouter.slugify($0.title) == s) }
     }
 }
 

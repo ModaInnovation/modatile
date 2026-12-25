@@ -6,19 +6,42 @@ struct TileActionResult: Equatable, Sendable { let succeeded: Bool, message: Str
 
 @MainActor final class TileIntentBridge {
     static let shared = TileIntentBridge()
+    var isLaunching = false
     var performSnap: (@MainActor (Tile) async -> TileActionResult)?
     var performTemplate: (@MainActor (String) async -> TileActionResult)?
     var performProfile: (@MainActor (String) async -> TileActionResult)?
     var performUndo: (@MainActor () async -> TileActionResult)?
 
-    static var unavailable: TileActionResult {
+    nonisolated static var unavailable: TileActionResult {
         TileActionResult(succeeded: false, message: tr("modaTile 尚未就绪或未在运行。", "modaTile is not running or not ready."))
     }
 
-    func runSnap(_ tile: Tile) async -> TileActionResult { await performSnap?(tile) ?? Self.unavailable }
-    func runTemplate(_ query: String) async -> TileActionResult { await performTemplate?(query) ?? Self.unavailable }
-    func runProfile(_ query: String) async -> TileActionResult { await performProfile?(query) ?? Self.unavailable }
-    func runUndo() async -> TileActionResult { await performUndo?() ?? Self.unavailable }
+    func markReady() { isLaunching = false }
+
+    func waitIfLaunching(timeout: TimeInterval = 2.0) async {
+        guard isLaunching else { return }
+        let deadline = Date().addingTimeInterval(timeout)
+        while isLaunching && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    func runSnap(_ tile: Tile) async -> TileActionResult {
+        await waitIfLaunching()
+        return await performSnap?(tile) ?? Self.unavailable
+    }
+    func runTemplate(_ query: String) async -> TileActionResult {
+        await waitIfLaunching()
+        return await performTemplate?(query) ?? Self.unavailable
+    }
+    func runProfile(_ query: String) async -> TileActionResult {
+        await waitIfLaunching()
+        return await performProfile?(query) ?? Self.unavailable
+    }
+    func runUndo() async -> TileActionResult {
+        await waitIfLaunching()
+        return await performUndo?() ?? Self.unavailable
+    }
 }
 
 enum SnapZoneAppEnum: String, AppEnum {
@@ -41,7 +64,11 @@ enum SnapZoneAppEnum: String, AppEnum {
 }
 
 private func intentResult(_ result: TileActionResult) -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
-    .result(value: result.message, dialog: IntentDialog(stringLiteral: result.message))
+    let trimmed = result.message.trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = trimmed.isEmpty
+        ? (result.succeeded ? tr("操作已完成。", "Action completed.") : TileIntentBridge.unavailable.message)
+        : trimmed
+    return .result(value: text, dialog: IntentDialog(stringLiteral: text))
 }
 
 struct SnapActiveWindowIntent: AppIntent {

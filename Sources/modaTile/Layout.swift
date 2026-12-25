@@ -160,6 +160,7 @@ enum Tile: Int, CaseIterable, Sendable {
             case .top, .bottom: return direction == .up ? .top : .bottom
             case .topLeft, .bottomLeft: return direction == .up ? .topLeft : .bottomLeft
             case .topRight, .bottomRight: return direction == .up ? .topRight : .bottomRight
+            case .firstThird, .centerThird, .lastThird: return self
             default: return pair ?? (direction == .up ? .topRight : .bottomRight)
             }
         case .left, .right:

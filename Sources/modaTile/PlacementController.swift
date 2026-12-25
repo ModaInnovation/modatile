@@ -143,6 +143,13 @@ final class PlacementController {
     private var busyResult: TileActionResult {
         TileActionResult(succeeded: false, message: tr("正在执行其他布局操作，请稍候再试。", "Another layout action is in progress. Try again in a moment."))
     }
+    private var cancelledResult: TileActionResult {
+        TileActionResult(succeeded: false, message: tr("布局操作已取消。", "Layout action was cancelled."))
+    }
+
+    func showFeedback(_ message: String, on display: Display? = nil) {
+        feedback.show(message, on: display)
+    }
     var canRecall: Bool { !history.group.isEmpty && !isApplying }
     func groupStatus() async throws -> [GroupMemberStatus] {
         try await windows.groupStatus(history.group)
@@ -390,26 +397,32 @@ final class PlacementController {
 
     func applyTemplate(_ template: Template, preferredApp: NSRunningApplication?) async -> TileActionResult {
         guard !isApplying else { return busyResult }
+        let token = transition(to: .applying); defer { finishApplying(token: token) }
         let screens = Display.current()
         var display = screens.first
         if let preferredApp, preferredApp.processIdentifier != getpid(),
            let focused = try? await windows.focused(pid: preferredApp.processIdentifier, bundleID: preferredApp.bundleIdentifier),
            let owner = Display.containing(focused.frame, in: screens) { display = owner }
+        guard token == sessionToken else { return cancelledResult }
         guard let display else { return TileActionResult(succeeded: false, message: WindowProblem.displayMissing.localizedDescription) }
         let board = Board(template, on: display, gap: gap)
         guard board.problem == nil, !board.zones.isEmpty else {
             let msg = board.problem ?? WindowProblem.unavailable.localizedDescription
             feedback.show(msg, on: display); return TileActionResult(succeeded: false, message: msg)
         }
-        let token = transition(to: .applying); defer { finishApplying(token: token) }
         do {
             let list = try await windows.visibleStandardWindows(screens: [display], excludedBundleIDs: excludedBundleIDs)
+            guard token == sessionToken else { return cancelledResult }
             let assignments = zip(list, board.zones).map { Assignment(snapshot: $0.0.snapshot, zone: $0.1) }
             guard !assignments.isEmpty else {
                 feedback.show(WindowProblem.unavailable.localizedDescription, on: display)
                 return TileActionResult(succeeded: false, message: WindowProblem.unavailable.localizedDescription)
             }
             let placed = try await windows.placeZones(assignments, screens: screens)
+            guard token == sessionToken else {
+                if wasCancelledByDisplayChange(token), !placed.isEmpty { history.record(placed, as: .layout) }
+                return cancelledResult
+            }
             history.record(placed, as: .layout); _ = await windows.foreground(placed)
             let msg = tr("已应用模板「\(template.title)」：放置 \(placed.count) 扇窗口。",
                          "Applied template \"\(template.title)\": placed \(placed.count) \(placed.count == 1 ? "window" : "windows").")
@@ -427,16 +440,25 @@ final class PlacementController {
         let token = transition(to: .applying); defer { finishApplying(token: token) }
         do {
             let list = try await windows.visibleStandardWindows(screens: screens, excludedBundleIDs: excludedBundleIDs)
+            guard token == sessionToken else { return cancelledResult }
             let plan = profile.planAssignments(windows: list, screens: screens, gap: gap, excludedBundleIDs: excludedBundleIDs)
-            var count = 0
-            if !plan.assignments.isEmpty {
-                let placed = try await windows.placeZones(plan.assignments, screens: screens)
-                count = placed.count; history.record(placed, as: .layout); _ = await windows.foreground(placed)
+            let result = await windows.placeWorkspaceAssignments(plan.assignments, screens: screens)
+            guard token == sessionToken else {
+                if wasCancelledByDisplayChange(token), !result.placed.isEmpty { history.record(result.placed, as: .layout) }
+                return cancelledResult
             }
-            let summary = WorkspaceApplySummary(placedCount: count, unmatchedCount: plan.unmatchedRules.count,
-                                                skippedExcludedCount: plan.skippedExcludedCount, profileTitle: profile.title)
+            if !result.placed.isEmpty {
+                history.record(result.placed, as: .layout); _ = await windows.foreground(result.placed)
+            }
+            let summary = WorkspaceApplySummary(
+                placedCount: result.placed.count,
+                unmatchedCount: plan.unmatchedRules.count,
+                skippedExcludedCount: plan.skippedExcludedCount,
+                failedCount: result.failedCount,
+                profileTitle: profile.title
+            )
             feedback.show(summary.message, on: screens.first, tone: .info)
-            return TileActionResult(succeeded: count > 0, message: summary.message)
+            return TileActionResult(succeeded: !result.placed.isEmpty, message: summary.message)
         } catch {
             if token == sessionToken { report(error, on: screens.first) }
             return TileActionResult(succeeded: false, message: error.localizedDescription)

@@ -34,6 +34,7 @@ struct TemplateEditor: View {
     @ViewState private var deleting = false
     @ViewState private var transferMessage = ""
     @ViewState private var transferIsError = false
+    @ViewState private var preservedSelectionMessageID: UUID?
 
     var body: some View {
         let geometry = library.active.geometry(in: area, gap: gap)
@@ -84,7 +85,15 @@ struct TemplateEditor: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .onChange(of: library.selection, initial: true) { selectFirst(in: ""); divider = ""; transferMessage = "" }
+        .onChange(of: library.selection, initial: true) { _, next in
+            selectFirst(in: "")
+            divider = ""
+            if preservedSelectionMessageID == next {
+                preservedSelectionMessageID = nil
+            } else {
+                transferMessage = ""
+            }
+        }
         .alert(tr("删除当前模板？", "Delete this template?"), isPresented: $deleting) {
             Button(tr("删除", "Delete"), role: .destructive) { library.delete() }
             Button(tr("取消", "Cancel"), role: .cancel) {}
@@ -115,10 +124,9 @@ struct TemplateEditor: View {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.json]; panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            guard ((try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0) <= TemplateTransfer.maxPayloadBytes else {
-                throw TemplateTransferError.payloadTooLarge
-            }
-            let result = try library.importJSON(Data(contentsOf: url), duplicatePolicy: .rename)
+            let data = try TemplateTransfer.loadImportData(from: url)
+            let result = try library.importJSON(data, duplicatePolicy: .rename)
+            preservedSelectionMessageID = result.imported.first?.id
             transferIsError = false; transferMessage = tr("已导入 \(result.imported.count) 个模板。", "Imported \(result.imported.count) templates.")
         } catch { transferIsError = true; transferMessage = error.localizedDescription }
     }

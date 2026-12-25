@@ -6,6 +6,7 @@ import ModaHotKey
 import Testing
 @testable import modaTile
 
+@Suite(.serialized)
 struct Wave3BTests {
     private let laptop = Display(
         id: 1, frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
@@ -275,6 +276,7 @@ struct Wave3BTests {
             let errors: [Error] = [
                 TemplateTransferError.payloadTooLarge, TemplateTransferError.invalidJSON, TemplateTransferError.unsupportedVersion(2),
                 TemplateTransferError.emptyPayload, TemplateTransferError.tooManyTemplates, TemplateTransferError.invalidTemplateID,
+                TemplateTransferError.duplicateID("ID"),
                 TemplateTransferError.invalidTemplateName, TemplateTransferError.invalidCuts, TemplateTransferError.invalidZones,
                 TemplateTransferError.duplicateName("X"), TemplateTransferError.builtInConflict,
                 DeepLinkError.urlTooLong, DeepLinkError.invalidScheme, DeepLinkError.unknownHost,
@@ -285,7 +287,7 @@ struct Wave3BTests {
                 ShortcutGroup.thirds.title, Action.firstThird.title, Action.centerThird.title, Action.lastThird.title,
                 Action.leftTwoThirds.title, Action.rightTwoThirds.title,
                 WorkspaceProfile(name: "", rules: []).title,
-                WorkspaceApplySummary(placedCount: 2, unmatchedCount: 1, skippedExcludedCount: 1, profileTitle: "Work").message,
+                WorkspaceApplySummary(placedCount: 2, unmatchedCount: 1, skippedExcludedCount: 1, failedCount: 1, profileTitle: "Work").message,
             ] + errors.map(\.localizedDescription)
         }
         locale.preference = .english
@@ -297,5 +299,195 @@ struct Wave3BTests {
             #expect(!e.isEmpty && !z.isEmpty)
             #expect(e != z)
         }
+    }
+
+    @Test func thirdsVerticalNavAndMovedFrameEdgeCases() {
+        for tile in [Tile.firstThird, .centerThird, .lastThird] {
+            #expect(tile.neighbor(.up) == tile)
+            #expect(tile.neighbor(.down) == tile)
+        }
+        let dockedLaptop = Display(id: 21, frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                   visible: CGRect(x: 0, y: 64, width: 1440, height: 811), primaryTop: 900, key: "docked-laptop")
+        let dockedWide = Display(id: 22, frame: CGRect(x: 1440, y: 0, width: 3440, height: 1440),
+                                 visible: CGRect(x: 1440, y: 70, width: 3440, height: 1345), primaryTop: 900, key: "docked-wide")
+        let dstBounds = dockedWide.workArea.insetBy(dx: 10, dy: 10)
+        for bad in [
+            CGRect(x: 100, y: 100, width: 0, height: 0),
+            CGRect(x: CGFloat.nan, y: 10, width: 400, height: 300),
+            CGRect(x: CGFloat.infinity, y: 10, width: 400, height: 300),
+            CGRect(x: -CGFloat.infinity, y: 10, width: 400, height: 300),
+            CGRect(x: 10, y: 10, width: CGFloat.infinity, height: 300),
+        ] {
+            let moved = Display.movedFrame(bad, from: dockedLaptop, to: dockedWide, gap: 10)
+            #expect(moved.minX.isFinite && moved.minY.isFinite && moved.width.isFinite && moved.height.isFinite)
+            #expect(dstBounds.contains(moved))
+        }
+        let leftHalfLaptop = CGRect(x: dockedLaptop.workArea.minX, y: dockedLaptop.workArea.minY,
+                                    width: dockedLaptop.workArea.width / 2, height: dockedLaptop.workArea.height / 2)
+        let thrownToWide = Display.movedFrame(leftHalfLaptop, from: dockedLaptop, to: dockedWide, gap: 10)
+        #expect(dstBounds.contains(thrownToWide))
+        #expect(abs(thrownToWide.width / dockedWide.workArea.width - 0.5) < 0.01)
+        #expect(abs(thrownToWide.height / dockedWide.workArea.height - 0.5) < 0.01)
+    }
+
+    @Test @MainActor func templateStrictBoundsDuplicateIDsAndSymlinkImportGuards() throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        for bad in [
+            NormalizedZone(id: "a", x: 0.5, y: 0, width: 0.50005, height: 1),
+            NormalizedZone(id: "b", x: 0, y: 0.5, width: 1, height: 0.50005),
+            NormalizedZone(id: "c", x: 1.01, y: 0, width: 0.1, height: 1),
+        ] {
+            #expect(!bad.isValid())
+        }
+        for pct in 1...99 {
+            let nested = Template(name: "P\(pct)", cuts: ["": Partition(axis: .columns, value: pct), "1": Partition(axis: .rows, value: 100 - pct)])
+            let data = try TemplateTransfer.exportJSON([nested])
+            let roundTrip = try TemplateTransfer.decodeAndValidate(data)
+            #expect(roundTrip.first?.normalizedZones().allSatisfy { $0.isValid() } == true)
+        }
+        let sharedID = UUID()
+        let dupIDPayload = try JSONEncoder().encode(TemplateExportBundle(schemaVersion: 1, templates: [
+            ExportedTemplate(id: sharedID.uuidString, name: "One", cuts: [:], zones: [NormalizedZone(id: "r", x: 0, y: 0, width: 1, height: 1)]),
+            ExportedTemplate(id: sharedID.uuidString, name: "Two", cuts: [:], zones: [NormalizedZone(id: "r", x: 0, y: 0, width: 1, height: 1)]),
+        ]))
+        #expect(throws: TemplateTransferError.duplicateID(sharedID.uuidString)) { try TemplateTransfer.decodeAndValidate(dupIDPayload) }
+
+        let store = Templates(defaults: defaults)
+        let userTemplate = Template(id: sharedID, name: "Existing", cuts: [:])
+        store.saved.append(userTemplate)
+        let sameIDDiffName = try TemplateTransfer.exportJSON([Template(id: sharedID, name: "Renamed", cuts: [:])])
+        #expect(throws: TemplateTransferError.duplicateID(sharedID.uuidString)) {
+            try store.importJSON(sameIDDiffName, duplicatePolicy: .reject)
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("modatile-import-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(throws: TemplateTransferError.invalidJSON) { try TemplateTransfer.loadImportData(from: dir) }
+        let huge = dir.appendingPathComponent("huge.json")
+        try Data(repeating: 0x20, count: TemplateTransfer.maxPayloadBytes + 10).write(to: huge)
+        let link = dir.appendingPathComponent("link.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: huge)
+        #expect(throws: TemplateTransferError.payloadTooLarge) { try TemplateTransfer.loadImportData(from: link) }
+    }
+
+    @Test @MainActor func deepLinkControlBytesColdLaunchSerialDrainAndLiveSync() async throws {
+        for bad in [
+            "modatile://template/foo%0abar", "modatile://template/foo%0dbar",
+            "modatile://template/foo%09bar", "modatile://template/foo%0bbar",
+            "modatile://template/foo%7fbar", "modatile://template/foo%00bar",
+            "modatile://template/foo%5cbar",
+        ] {
+            let url = try #require(URL(string: bad))
+            #expect(throws: (any Error).self) { try DeepLinkRouter.parse(url) }
+        }
+        #expect(try DeepLinkRouter.parse(URL(string: "modatile://template/My%20Layout")!) == .template("My Layout"))
+
+        // Cold-launch buffering, FIFO serial execution, rejection & failure handling
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let controller = TileController(defaults: defaults)
+        var events: [String] = []
+        controller.deepLinkExecutor = { route in
+            events.append("start:\(route.diagnosticName)")
+            try? await Task.sleep(for: .milliseconds(10))
+            events.append("end:\(route.diagnosticName)")
+            return TileActionResult(succeeded: route != .undo, message: route == .undo ? "nothing to undo" : "ok")
+        }
+        controller.enqueueDeepLinks([
+            URL(string: "modatile://snap/left")!,
+            URL(string: "modatile://exec/bad")!,
+            URL(string: "modatile://profile/coding")!,
+            URL(string: "modatile://undo")!,
+        ])
+        #expect(events.isEmpty) // buffered until markDeepLinkReady()
+        controller.markDeepLinkReady()
+        await controller.waitForDeepLinkDrain()
+        #expect(events == ["start:snap", "end:snap", "start:profile", "end:profile", "start:undo", "end:undo"])
+
+        // Live excluded-apps sync & profile deletion diagnostics (no Combine willSet lag)
+        #expect(controller.workspaces.addExcluded("COM.APPLE.Music"))
+        #expect(controller.excludedBundleIDsForPlacement == ["com.apple.music"])
+        #expect(controller.diagnosticStore.current().excludedAppCount == 1)
+        #expect(controller.workspaces.addExcluded("com.apple.Finder"))
+        #expect(controller.excludedBundleIDsForPlacement == ["com.apple.finder", "com.apple.music"])
+        #expect(controller.diagnosticStore.current().excludedAppCount == 2)
+        controller.workspaces.removeExcluded("com.apple.music")
+        #expect(controller.excludedBundleIDsForPlacement == ["com.apple.finder"])
+        #expect(controller.diagnosticStore.current().excludedAppCount == 1)
+        let profile = WorkspaceProfile(name: "Desk", rules: [])
+        controller.workspaces.save(profile)
+        #expect(controller.diagnosticStore.current().workspaceProfileCount == 1)
+        controller.workspaces.delete(id: profile.id)
+        #expect(controller.diagnosticStore.current().workspaceProfileCount == 0)
+    }
+
+    @Test @MainActor func workspaceFallbackBestEffortPermissionEmptySlugAndIntentBridge() async throws {
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        func win(_ id: UInt32, bundle: String, on display: Display) -> CapturedWindow {
+            CapturedWindow(snapshot: Snapshot(window: WindowRef(element: AXUIElementCreateApplication(pid_t(id))),
+                                              frame: CGRect(x: display.workArea.minX, y: display.workArea.minY, width: 500, height: 400), desktopID: id),
+                           bundleIdentifier: bundle, appName: bundle, display: display)
+        }
+        // Disconnected display key + out-of-range index falls back to window display; same app maps two distinct windows
+        let profile = WorkspaceProfile(name: "!!!", rules: [
+            WorkspaceAppRule(bundleIdentifier: "com.apple.Safari", appName: "Safari", zone: .tile("left"), displayKey: "missing", displayIndex: 9),
+            WorkspaceAppRule(bundleIdentifier: "com.apple.Safari", appName: "Safari", zone: .tile("right"), displayKey: "missing", displayIndex: 9),
+        ])
+        let w1 = win(1, bundle: "com.apple.Safari", on: laptop)
+        let w2 = win(2, bundle: "com.apple.Safari", on: ultrawide)
+        let plan = profile.planAssignments(windows: [w1, w2], screens: [laptop, ultrawide], gap: 10, excludedBundleIDs: [])
+        #expect(plan.assignments.count == 2)
+        #expect(plan.assignments[0].snapshot.desktopID == 1 && plan.assignments[0].zone.display == laptop)
+        #expect(plan.assignments[1].snapshot.desktopID == 2 && plan.assignments[1].zone.display == ultrawide)
+
+        // Best-effort placement preserves windows 1 & 3 when window 2 fails
+        let service = WindowService()
+        let w3 = win(3, bundle: "com.microsoft.VSCode", on: laptop)
+        let assignments = [w1, w2, w3].map { Assignment(snapshot: $0.snapshot, zone: Zone(display: $0.display, frame: $0.snapshot.frame)) }
+        let placed = await service.placeWorkspaceAssignmentsForTesting(
+            assignments, screens: [laptop, ultrawide],
+            validateEntry: { _, _ in },
+            moveEntry: { snap, zone in
+                if snap.desktopID == 2 { throw WindowProblem.overlap }
+                return Placement(before: snap, after: zone.frame, display: zone.display, tile: .fill, desktopID: snap.desktopID)
+            }
+        )
+        #expect(placed.placed.map(\.desktopID) == [1, 3])
+        #expect(placed.failedCount == 1)
+
+        // visibleStandardWindows throws permission when access is .basic
+        do {
+            _ = try await service.visibleStandardWindows(screens: [laptop], accessProvider: { .basic })
+            Issue.record("Expected WindowProblem.permission")
+        } catch let problem as WindowProblem {
+            #expect(problem == .permission)
+        }
+
+        // Empty slug rejection ("!!!" must not match "---")
+        let templates = Templates(defaults: defaults)
+        templates.saved.append(Template(name: "!!!", cuts: [:]))
+        #expect(templates.resolveTemplate("---") == nil)
+        let workspaces = WorkspaceStore(defaults: defaults)
+        workspaces.save(profile)
+        #expect(workspaces.resolveProfile("---") == nil)
+
+        // TileIntentBridge empty-message fallback & waitIfLaunching wakes on markReady
+        let bridge = TileIntentBridge.shared
+        defer { bridge.performUndo = nil; bridge.markReady() }
+        bridge.performUndo = { TileActionResult(succeeded: true, message: "   ") }
+        let undo = UndoLastPlacementIntent()
+        let undoValue = try #require(try await undo.perform().value)
+        #expect(!undoValue.isEmpty)
+        bridge.isLaunching = true
+        let waitTask = Task { await bridge.waitIfLaunching(timeout: 2.0) }
+        try await Task.sleep(for: .milliseconds(30))
+        bridge.markReady()
+        await waitTask.value
+        #expect(!bridge.isLaunching)
     }
 }

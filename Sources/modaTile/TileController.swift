@@ -16,9 +16,11 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         !hasCompletedOnboarding || access == .basic
     }
 
-    let shortcuts = Shortcuts.makeModaTile()
-    let templates = Templates()
-    let workspaces = WorkspaceStore()
+    static let maxQueuedDeepLinks = 8
+
+    let shortcuts: Shortcuts
+    let templates: Templates
+    let workspaces: WorkspaceStore
     let loginItem = LoginItemController()
     let permissionMonitor = PermissionMonitor(kinds: [.accessibility])
     let diagnostics: DiagnosticCenter = .shared
@@ -38,7 +40,12 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     private var settings: ModaSettingsWindow?
     private var onboardingWindow: NSWindow?
     private var displayRefreshTask: Task<Void, Never>?
-    private var excludedSubscription: AnyCancellable?
+    private var workspaceSubscriptions = Set<AnyCancellable>()
+    private var isDeepLinkReady = false
+    private var pendingDeepLinks: [URL] = []
+    private var deepLinkDrainTask: Task<Void, Never>?
+    var deepLinkExecutor: (@MainActor (DeepLinkRoute) async -> TileActionResult)?
+    var excludedBundleIDsForPlacement: Set<String> { placement.excludedBundleIDs }
     @Published var page: SettingsPage = .layouts
     @Published private(set) var access = AccessibilityAccess.current()
     @Published private(set) var screenCaptureAccess = ScreenCaptureAccess.preflight()
@@ -90,7 +97,14 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     var needsMainWindow: Bool { placement.needsMain }
     var isComparing: Bool { placement.comparing }
 
-    override init() {
+    override convenience init() {
+        self.init(defaults: .standard)
+    }
+
+    init(defaults: UserDefaults) {
+        self.shortcuts = Shortcuts.makeModaTile(defaults: defaults)
+        self.templates = Templates(defaults: defaults)
+        self.workspaces = WorkspaceStore(defaults: defaults)
         super.init()
         permissionMonitor.onStatusChanged = { [weak self] kind, _, _ in
             guard kind == .accessibility else { return }
@@ -100,7 +114,21 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             guard kind == .accessibility else { return }
             self?.refreshAccess()
         }
+        bindWorkspaceStore()
         syncDiagnosticSnapshot()
+    }
+
+    private func bindWorkspaceStore() {
+        placement.excludedBundleIDs = workspaces.excludedSet
+        workspaces.$excludedBundleIDs.dropFirst().sink { [weak self] ids in
+            guard let self else { return }
+            let normalized = Set(ids.compactMap(WorkspaceStore.normalizeBundleID))
+            placement.excludedBundleIDs = normalized
+            syncDiagnosticSnapshot(excludedAppCount: normalized.count)
+        }.store(in: &workspaceSubscriptions)
+        workspaces.$profiles.dropFirst().sink { [weak self] profiles in
+            self?.syncDiagnosticSnapshot(workspaceProfileCount: profiles.count)
+        }.store(in: &workspaceSubscriptions)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -123,13 +151,8 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         placement.alwaysShowStripOnDrag = alwaysShowStripOnDrag
         placement.confirmMinSizeAdjustment = confirmMinSizeAdjustment
         placement.gap = CGFloat(gap)
-        placement.excludedBundleIDs = workspaces.excludedSet
-        excludedSubscription = workspaces.$excludedBundleIDs.dropFirst().sink { [weak self] _ in
-            guard let self else { return }
-            placement.excludedBundleIDs = workspaces.excludedSet
-            syncDiagnosticSnapshot()
-        }
         wireIntentBridge()
+        markDeepLinkReady()
         placement.needsAccess = { [weak self] app in
             self?.page = .layouts
             self?.showSettings()
@@ -301,21 +324,58 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         }
     }
 
-    func application(_ application: NSApplication, open urls: [URL]) { for url in urls.prefix(4) { handleDeepLink(url) } }
+    func application(_ application: NSApplication, open urls: [URL]) { enqueueDeepLinks(Array(urls.prefix(4))) }
 
-    func handleDeepLink(_ url: URL) {
-        do {
-            let route = try DeepLinkRouter.parse(url)
-            Task {
-                switch route {
-                case .snap(let tile): _ = await TileIntentBridge.shared.runSnap(tile)
-                case .template(let query): _ = await TileIntentBridge.shared.runTemplate(query)
-                case .profile(let query): _ = await TileIntentBridge.shared.runProfile(query)
-                case .undo: _ = await TileIntentBridge.shared.runUndo()
+    func handleDeepLink(_ url: URL) { enqueueDeepLinks([url]) }
+
+    func enqueueDeepLinks(_ urls: [URL]) {
+        let remaining = max(0, Self.maxQueuedDeepLinks - pendingDeepLinks.count)
+        if remaining > 0 { pendingDeepLinks.append(contentsOf: urls.prefix(remaining)) }
+        if isDeepLinkReady { startDeepLinkDrainIfNeeded() }
+    }
+
+    func markDeepLinkReady() {
+        isDeepLinkReady = true
+        TileIntentBridge.shared.markReady()
+        startDeepLinkDrainIfNeeded()
+    }
+
+    func waitForDeepLinkDrain() async { await deepLinkDrainTask?.value }
+
+    private func startDeepLinkDrainIfNeeded() {
+        guard deepLinkDrainTask == nil, !pendingDeepLinks.isEmpty else { return }
+        deepLinkDrainTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                deepLinkDrainTask = nil
+                if isDeepLinkReady && !pendingDeepLinks.isEmpty { startDeepLinkDrainIfNeeded() }
+            }
+            while !pendingDeepLinks.isEmpty && !Task.isCancelled {
+                let url = pendingDeepLinks.removeFirst()
+                let route: DeepLinkRoute
+                do {
+                    route = try DeepLinkRouter.parse(url)
+                } catch {
+                    diagnostics.warning(category: "deeplink", event: "rejected", fields: ["reason": String(describing: error)])
+                    placement.showFeedback(error.localizedDescription)
+                    continue
+                }
+                let result = await executeDeepLinkRoute(route)
+                if !result.succeeded {
+                    diagnostics.warning(category: "deeplink", event: "failed", fields: ["route": route.diagnosticName])
+                    placement.showFeedback(result.message)
                 }
             }
-        } catch {
-            diagnostics.warning(category: "deeplink", event: "rejected", fields: ["reason": String(describing: error)])
+        }
+    }
+
+    private func executeDeepLinkRoute(_ route: DeepLinkRoute) async -> TileActionResult {
+        if let deepLinkExecutor { return await deepLinkExecutor(route) }
+        switch route {
+        case .snap(let tile): return await TileIntentBridge.shared.runSnap(tile)
+        case .template(let query): return await TileIntentBridge.shared.runTemplate(query)
+        case .profile(let query): return await TileIntentBridge.shared.runProfile(query)
+        case .undo: return await TileIntentBridge.shared.runUndo()
         }
     }
 
@@ -381,10 +441,15 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        deepLinkDrainTask?.cancel()
+        deepLinkDrainTask = nil
+        pendingDeepLinks.removeAll()
+        isDeepLinkReady = false
         TileIntentBridge.shared.performSnap = nil
         TileIntentBridge.shared.performTemplate = nil
         TileIntentBridge.shared.performProfile = nil
         TileIntentBridge.shared.performUndo = nil
+        TileIntentBridge.shared.markReady()
         displayRefreshTask?.cancel()
         permissionMonitor.stopPolling()
         placement.stop()
@@ -414,7 +479,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         message = ""
     }
 
-    func diagnosticSnapshot() -> TileDiagnosticSnapshot {
+    func diagnosticSnapshot(workspaceProfileCount: Int? = nil, excludedAppCount: Int? = nil) -> TileDiagnosticSnapshot {
         let enabledPresets = templates.stripSelection?.presets.count ?? LayoutPreset.allCases.count
         return TileDiagnosticSnapshot(
             builtInPresetCount: LayoutPreset.allCases.count,
@@ -430,13 +495,13 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             fillMode: fillMode,
             windowGap: gap,
             loginItemEnabled: loginItem.isEnabled,
-            workspaceProfileCount: workspaces.profiles.count,
-            excludedAppCount: workspaces.excludedSet.count
+            workspaceProfileCount: workspaceProfileCount ?? workspaces.profiles.count,
+            excludedAppCount: excludedAppCount ?? workspaces.excludedSet.count
         )
     }
 
-    func syncDiagnosticSnapshot() {
-        diagnosticStore.update(diagnosticSnapshot())
+    func syncDiagnosticSnapshot(workspaceProfileCount: Int? = nil, excludedAppCount: Int? = nil) {
+        diagnosticStore.update(diagnosticSnapshot(workspaceProfileCount: workspaceProfileCount, excludedAppCount: excludedAppCount))
     }
 
     func refresh() {

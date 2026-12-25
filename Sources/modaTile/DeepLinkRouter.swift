@@ -3,6 +3,15 @@ import ModaAppCore
 
 enum DeepLinkRoute: Equatable, Sendable {
     case snap(Tile), template(String), profile(String), undo
+
+    var diagnosticName: String {
+        switch self {
+        case .snap: "snap"
+        case .template: "template"
+        case .profile: "profile"
+        case .undo: "undo"
+        }
+    }
 }
 
 enum DeepLinkError: LocalizedError, Equatable, Sendable {
@@ -40,6 +49,7 @@ enum DeepLinkRouter {
         if ["..", "%2e", "%2f", "%5c", "\\", "%00", "\0"].contains(where: lower.contains) || rawPath.contains("//") {
             throw DeepLinkError.pathTraversal
         }
+        try validateControlEscapes(in: rawPath)
         guard let host = c.host?.lowercased(), !host.isEmpty else { throw DeepLinkError.unknownHost }
         var trimmed = rawPath
         if trimmed.hasPrefix("/") { trimmed.removeFirst() }
@@ -51,9 +61,11 @@ enum DeepLinkRouter {
             return .undo
         case "snap", "template", "profile":
             guard segments.count == 1, let decoded = segments[0].removingPercentEncoding else { throw DeepLinkError.malformedURL }
-            let param = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !param.isEmpty, param.count <= maxIdentifierLength,
-                  param.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil else {
+            guard decoded.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil else {
+                throw DeepLinkError.malformedURL
+            }
+            let param = decoded.trimmingCharacters(in: CharacterSet(charactersIn: " "))
+            guard !param.isEmpty, param.count <= maxIdentifierLength else {
                 throw DeepLinkError.malformedURL
             }
             if param.contains("/") || param.contains("\\") || param.contains("..") { throw DeepLinkError.pathTraversal }
@@ -65,6 +77,30 @@ enum DeepLinkRouter {
             return host == "template" ? .template(param) : .profile(param)
         default:
             throw DeepLinkError.unknownHost
+        }
+    }
+
+    private static func validateControlEscapes(in rawPath: String) throws {
+        let bytes = Array(rawPath.utf8)
+        var i = 0
+        while i + 2 < bytes.count {
+            if bytes[i] == 0x25, let hi = hexValue(bytes[i + 1]), let lo = hexValue(bytes[i + 2]) {
+                let value = (hi << 4) | lo
+                if value == 0x00 { throw DeepLinkError.pathTraversal }
+                if value <= 0x1F || value == 0x7F { throw DeepLinkError.malformedURL }
+                i += 3
+            } else {
+                i += 1
+            }
+        }
+    }
+
+    private static func hexValue(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case 48...57: byte - 48
+        case 65...70: byte - 55
+        case 97...102: byte - 87
+        default: nil
         }
     }
 }

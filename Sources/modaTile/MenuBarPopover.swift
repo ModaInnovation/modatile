@@ -99,7 +99,8 @@ struct MenuBarPopoverView: View {
 
                 if app.canRecallGroup {
                     quickSection(title: tr("组内窗口", "Group windows"), symbol: "macwindow.on.rectangle",
-                                 expanded: $groupExpanded, onToggle: { if groupExpanded && groupRows.isEmpty { loadGroupRows() } }) {
+                                 expanded: $groupExpanded, itemCount: loadingGroup ? 1 : max(1, groupRows.count),
+                                 onToggle: { if groupExpanded && groupRows.isEmpty { loadGroupRows() } }) {
                         if loadingGroup {
                             Text(tr("正在检查…", "Checking…")).font(.system(size: 11.5)).foregroundStyle(ModaTheme.quiet)
                                 .padding(.horizontal, 28).padding(.vertical, 3)
@@ -165,7 +166,8 @@ struct MenuBarPopoverView: View {
                     quickSection(
                         title: tr("快速模板", "Quick templates"),
                         symbol: "rectangle.3.group",
-                        expanded: $templatesExpanded
+                        expanded: $templatesExpanded,
+                        itemCount: app.templates.saved.count
                     ) {
                         ForEach(app.templates.saved) { item in
                             subRow(item.title, symbol: "rectangle.split.2x2") {
@@ -178,7 +180,8 @@ struct MenuBarPopoverView: View {
                 quickSection(
                     title: tr("工作区方案", "Workspace profiles"),
                     symbol: "square.stack.3d.up",
-                    expanded: $profilesExpanded
+                    expanded: $profilesExpanded,
+                    itemCount: app.workspaces.profiles.count + 1
                 ) {
                     ForEach(app.workspaces.profiles) { profile in
                         subRow(profile.title, symbol: "macwindow.on.rectangle") {
@@ -300,6 +303,7 @@ struct MenuBarPopoverView: View {
         title: String,
         symbol: String,
         expanded: Binding<Bool>,
+        itemCount: Int,
         onToggle: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) -> some View {
@@ -319,7 +323,11 @@ struct MenuBarPopoverView: View {
             }
             .buttonStyle(PopoverRowButtonStyle())
             if expanded.wrappedValue {
-                VStack(alignment: .leading, spacing: 2) { content() }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) { content() }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(168, CGFloat(max(1, itemCount)) * 25))
             }
         }
     }
