@@ -7,12 +7,14 @@ import ObjectiveC
 
 enum ShortcutGroup: String, CaseIterable {
     case basic
+    case thirds
     case quartersAndDisplays
     case panelsAndUndo
 
     var title: String {
         switch self {
         case .basic: tr("基础分屏", "Basic tiling")
+        case .thirds: tr("三栏与超宽屏", "Thirds & ultrawide")
         case .quartersAndDisplays: tr("四角与屏幕", "Quarters & displays")
         case .panelsAndUndo: tr("面板与撤销", "Panels & undo")
         }
@@ -21,7 +23,7 @@ enum ShortcutGroup: String, CaseIterable {
     var subtitle: String? {
         switch self {
         case .basic: tr("1.5 秒内连按左半屏或右半屏可循环切换 1/2 → 2/3 → 1/3。", "Press left/right half repeatedly within 1.5s to cycle 1/2 → 2/3 → 1/3.")
-        case .quartersAndDisplays: nil
+        case .thirds, .quartersAndDisplays: nil
         case .panelsAndUndo: tr("按 Esc 取消录制，按退格键清除当前快捷键。", "Press Esc to cancel recording, or Delete to clear a shortcut.")
         }
     }
@@ -29,6 +31,7 @@ enum ShortcutGroup: String, CaseIterable {
     var actions: [Action] {
         switch self {
         case .basic: [.leftHalf, .rightHalf, .topHalf, .bottomHalf, .fill, .center, .restore]
+        case .thirds: Action.thirdsActions
         case .quartersAndDisplays: [.topLeft, .topRight, .bottomLeft, .bottomRight, .previousDisplay, .nextDisplay]
         case .panelsAndUndo: [.layout, .recall, .undo]
         }
@@ -37,11 +40,14 @@ enum ShortcutGroup: String, CaseIterable {
 
 enum Action: String, CaseIterable, Codable, HotKeyAction {
     case leftHalf, rightHalf, topHalf, bottomHalf, fill, center, restore
+    case firstThird, centerThird, lastThird, leftTwoThirds, rightTwoThirds
     case topLeft, topRight, bottomLeft, bottomRight, previousDisplay, nextDisplay
     case layout, undo, recall
 
+    static let thirdsActions: [Action] = [.firstThird, .centerThird, .lastThird, .leftTwoThirds, .rightTwoThirds]
     static let directActions: [Action] = [
         .leftHalf, .rightHalf, .topHalf, .bottomHalf, .fill, .center, .restore,
+        .firstThird, .centerThird, .lastThird, .leftTwoThirds, .rightTwoThirds,
         .topLeft, .topRight, .bottomLeft, .bottomRight, .previousDisplay, .nextDisplay,
     ]
 
@@ -54,6 +60,11 @@ enum Action: String, CaseIterable, Codable, HotKeyAction {
         case .fill: tr("填满", "Fill")
         case .center: tr("居中", "Center")
         case .restore: tr("恢复原尺寸", "Restore size")
+        case .firstThird: tr("左栏 ⅓", "First third")
+        case .centerThird: tr("中栏 ⅓", "Center third")
+        case .lastThird: tr("右栏 ⅓", "Last third")
+        case .leftTwoThirds: tr("左侧 ⅔", "Left ⅔")
+        case .rightTwoThirds: tr("右侧 ⅔", "Right ⅔")
         case .topLeft: tr("左上角", "Top left")
         case .topRight: tr("右上角", "Top right")
         case .bottomLeft: tr("左下角", "Bottom left")
@@ -75,6 +86,11 @@ enum Action: String, CaseIterable, Codable, HotKeyAction {
         case .fill: "rectangle.inset.filled"
         case .center: "rectangle.center.inset.filled"
         case .restore: "arrow.uturn.left.square"
+        case .firstThird: "rectangle.leadingthird.inset.filled"
+        case .centerThird: "rectangle.center.inset.filled"
+        case .lastThird: "rectangle.trailingthird.inset.filled"
+        case .leftTwoThirds: "rectangle.leftthird.inset.filled"
+        case .rightTwoThirds: "rectangle.rightthird.inset.filled"
         case .topLeft: "rectangle.inset.topleft.filled"
         case .topRight: "rectangle.inset.topright.filled"
         case .bottomLeft: "rectangle.inset.bottomleft.filled"
@@ -91,6 +107,7 @@ enum Action: String, CaseIterable, Codable, HotKeyAction {
 
     var standard: KeyCombo {
         let base = UInt32(controlKey | optionKey)
+        let withShift = UInt32(controlKey | optionKey | shiftKey)
         let withCmd = UInt32(controlKey | optionKey | cmdKey)
         switch self {
         case .leftHalf: return KeyCombo(code: UInt32(kVK_LeftArrow), modifiers: base, name: "←")
@@ -100,6 +117,11 @@ enum Action: String, CaseIterable, Codable, HotKeyAction {
         case .fill: return KeyCombo(code: UInt32(kVK_Return), modifiers: base, name: "↩")
         case .center: return KeyCombo(code: UInt32(kVK_ANSI_C), modifiers: base, name: "C")
         case .restore: return KeyCombo(code: UInt32(kVK_Delete), modifiers: base, name: "⌫")
+        case .firstThird: return KeyCombo(code: UInt32(kVK_ANSI_D), modifiers: base, name: "D")
+        case .centerThird: return KeyCombo(code: UInt32(kVK_ANSI_F), modifiers: base, name: "F")
+        case .lastThird: return KeyCombo(code: UInt32(kVK_ANSI_G), modifiers: base, name: "G")
+        case .leftTwoThirds: return KeyCombo(code: UInt32(kVK_LeftArrow), modifiers: withShift, name: "←")
+        case .rightTwoThirds: return KeyCombo(code: UInt32(kVK_RightArrow), modifiers: withShift, name: "→")
         case .topLeft: return KeyCombo(code: UInt32(kVK_ANSI_U), modifiers: base, name: "U")
         case .topRight: return KeyCombo(code: UInt32(kVK_ANSI_I), modifiers: base, name: "I")
         case .bottomLeft: return KeyCombo(code: UInt32(kVK_ANSI_J), modifiers: base, name: "J")
@@ -121,6 +143,7 @@ extension HotKeyCenter where Action == modaTile.Action {
     static let modaTileSignature: OSType = 0x4d54_494c
     static let recallMigrationKey = "hasRecallShortcut"
     static let directShortcutsMigrationKey = "hasDirectTilingShortcuts"
+    static let thirdsShortcutsMigrationKey = "hasThirdsShortcuts"
 
     static func makeModaTile(
         defaults: UserDefaults = .standard,
@@ -147,6 +170,14 @@ extension HotKeyCenter where Action == modaTile.Action {
                         }
                     }
                 }
+                if !defaults.bool(forKey: thirdsShortcutsMigrationKey) {
+                    for action in modaTile.Action.thirdsActions {
+                        let combo = action.standard
+                        if saved[action] == nil, !saved.values.contains(where: { $0.id == combo.id }) {
+                            saved[action] = combo
+                        }
+                    }
+                }
             }
         )
         let subscription = center.$bindings
@@ -154,6 +185,7 @@ extension HotKeyCenter where Action == modaTile.Action {
             .sink { _ in
                 defaults.set(true, forKey: recallMigrationKey)
                 defaults.set(true, forKey: directShortcutsMigrationKey)
+                defaults.set(true, forKey: thirdsShortcutsMigrationKey)
             }
         objc_setAssociatedObject(center, &recallFlagSubscriptionKey, subscription, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return center

@@ -13,9 +13,12 @@ struct MenuBarPopoverView: View {
     @ViewState private var groupExpanded = false
     @ViewState private var groupRows: [GroupMemberStatus] = []
     @ViewState private var loadingGroup = false
+    @ViewState private var templatesExpanded = false
+    @ViewState private var profilesExpanded = false
 
-    private let row1: [Tile] = [.left, .right, .top, .bottom, .wideLeft, .narrowRight]
-    private let row2: [Tile] = [.topLeft, .topRight, .bottomLeft, .bottomRight, .center, .fill]
+    private let row1: [Tile] = [.left, .right, .top, .bottom, .center, .fill]
+    private let row2: [Tile] = [.firstThird, .centerThird, .lastThird, .wideLeft, .wideRight]
+    private let row3: [Tile] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
 
     private var externalTarget: NSRunningApplication? {
         guard let targetApp, targetApp.processIdentifier != getpid(), !targetApp.isTerminated else { return nil }
@@ -42,16 +45,13 @@ struct MenuBarPopoverView: View {
                 }
             }
 
-            // 2-row graphical tiling grid
+            // 3-row graphical tiling grid
             VStack(spacing: 6) {
-                HStack(spacing: 5) {
-                    ForEach(row1, id: \.self) { tile in
-                        tileButton(tile)
-                    }
-                }
-                HStack(spacing: 5) {
-                    ForEach(row2, id: \.self) { tile in
-                        tileButton(tile)
+                ForEach([row1, row2, row3], id: \.self) { row in
+                    HStack(spacing: 5) {
+                        ForEach(row, id: \.self) { tile in
+                            tileButton(tile)
+                        }
                     }
                 }
             }
@@ -98,73 +98,25 @@ struct MenuBarPopoverView: View {
                 }
 
                 if app.canRecallGroup {
-                    Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            groupExpanded.toggle()
-                        }
-                        if groupExpanded && groupRows.isEmpty {
-                            loadGroupRows()
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "macwindow.on.rectangle")
-                                .font(.system(size: 12.5))
-                                .frame(width: 16)
-                                .foregroundStyle(ModaTheme.quiet)
-                            Text(tr("组内窗口", "Group windows"))
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(ModaTheme.ink)
-                            Spacer(minLength: 4)
-                            Image(systemName: groupExpanded ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(ModaTheme.quiet)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PopoverRowButtonStyle())
-
-                    if groupExpanded {
-                        VStack(alignment: .leading, spacing: 2) {
-                            if loadingGroup {
-                                Text(tr("正在检查…", "Checking…"))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(ModaTheme.quiet)
-                                    .padding(.horizontal, 28)
-                                    .padding(.vertical, 3)
-                            } else {
-                                ForEach(Array(groupRows.enumerated()), id: \.offset) { index, row in
-                                    Button {
-                                        onClose {
-                                            app.recallMember(row.window)
-                                        }
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: index == 0 ? "checkmark" : "macwindow")
-                                                .font(.system(size: 10.5))
-                                                .frame(width: 14)
-                                                .foregroundStyle(row.issue == nil ? ModaTheme.accent : ModaTheme.quiet)
-                                            Text(verbatim: row.name)
-                                                .font(.system(size: 11.5))
-                                                .lineLimit(1)
-                                                .truncationMode(.middle)
-                                                .foregroundStyle(row.issue == nil ? ModaTheme.ink : ModaTheme.quiet)
-                                            Spacer(minLength: 4)
-                                            if let issue = row.issue {
-                                                Text(issue.reason)
-                                                    .font(.system(size: 10.5))
-                                                    .foregroundStyle(ModaTheme.warning)
-                                            }
-                                        }
-                                        .padding(.leading, 22)
-                                        .padding(.trailing, 8)
-                                        .frame(height: 23)
-                                        .contentShape(Rectangle())
+                    quickSection(title: tr("组内窗口", "Group windows"), symbol: "macwindow.on.rectangle",
+                                 expanded: $groupExpanded, onToggle: { if groupExpanded && groupRows.isEmpty { loadGroupRows() } }) {
+                        if loadingGroup {
+                            Text(tr("正在检查…", "Checking…")).font(.system(size: 11.5)).foregroundStyle(ModaTheme.quiet)
+                                .padding(.horizontal, 28).padding(.vertical, 3)
+                        } else {
+                            ForEach(Array(groupRows.enumerated()), id: \.offset) { index, row in
+                                Button { onClose { app.recallMember(row.window) } } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: index == 0 ? "checkmark" : "macwindow").font(.system(size: 10.5)).frame(width: 14)
+                                            .foregroundStyle(row.issue == nil ? ModaTheme.accent : ModaTheme.quiet)
+                                        Text(verbatim: row.name).font(.system(size: 11.5)).lineLimit(1).truncationMode(.middle)
+                                            .foregroundStyle(row.issue == nil ? ModaTheme.ink : ModaTheme.quiet)
+                                        Spacer(minLength: 4)
+                                        if let issue = row.issue { Text(issue.reason).font(.system(size: 10.5)).foregroundStyle(ModaTheme.warning) }
                                     }
-                                    .buttonStyle(PopoverRowButtonStyle())
-                                    .disabled(row.issue != nil)
+                                    .padding(.leading, 22).padding(.trailing, 8).frame(height: 23).contentShape(Rectangle())
                                 }
+                                .buttonStyle(PopoverRowButtonStyle()).disabled(row.issue != nil)
                             }
                         }
                     }
@@ -210,9 +162,38 @@ struct MenuBarPopoverView: View {
                 }
 
                 if !app.templates.saved.isEmpty || !app.templates.groups.isEmpty {
+                    quickSection(
+                        title: tr("快速模板", "Quick templates"),
+                        symbol: "rectangle.3.group",
+                        expanded: $templatesExpanded
+                    ) {
+                        ForEach(app.templates.saved) { item in
+                            subRow(item.title, symbol: "rectangle.split.2x2") {
+                                onClose { app.applyTemplate(item) }
+                            }
+                        }
+                    }
+                }
+
+                quickSection(
+                    title: tr("工作区方案", "Workspace profiles"),
+                    symbol: "square.stack.3d.up",
+                    expanded: $profilesExpanded
+                ) {
+                    ForEach(app.workspaces.profiles) { profile in
+                        subRow(profile.title, symbol: "macwindow.on.rectangle") {
+                            onClose { app.applyProfile(profile) }
+                        }
+                    }
+                    subRow(tr("捕获当前窗口", "Capture current windows"), symbol: "plus.rectangle.on.rectangle") {
+                        onClose { app.captureCurrentWorkspace() }
+                    }
+                }
+
+                if !app.templates.saved.isEmpty || !app.templates.groups.isEmpty {
                     actionRow(
                         title: tr("自定义布局…", "Custom layouts…"),
-                        symbol: "rectangle.3.group",
+                        symbol: "slider.horizontal.3",
                         shortcut: nil,
                         enabled: true
                     ) {
@@ -299,6 +280,11 @@ struct MenuBarPopoverView: View {
         case .right: .rightHalf
         case .top: .topHalf
         case .bottom: .bottomHalf
+        case .firstThird: .firstThird
+        case .centerThird: .centerThird
+        case .lastThird: .lastThird
+        case .wideLeft: .leftTwoThirds
+        case .wideRight: .rightTwoThirds
         case .topLeft: .topLeft
         case .topRight: .topRight
         case .bottomLeft: .bottomLeft
@@ -308,6 +294,46 @@ struct MenuBarPopoverView: View {
         default: nil
         }
         return action.flatMap { app.activeShortcutDisplay($0) }
+    }
+
+    private func quickSection<Content: View>(
+        title: String,
+        symbol: String,
+        expanded: Binding<Bool>,
+        onToggle: (() -> Void)? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        Group {
+            Button {
+                withAnimation(.easeOut(duration: 0.14)) { expanded.wrappedValue.toggle() }
+                onToggle?()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: symbol).font(.system(size: 12.5)).frame(width: 16).foregroundStyle(ModaTheme.quiet)
+                    Text(title).font(.system(size: 12.5)).foregroundStyle(ModaTheme.ink)
+                    Spacer(minLength: 4)
+                    Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(ModaTheme.quiet)
+                }
+                .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(PopoverRowButtonStyle())
+            if expanded.wrappedValue {
+                VStack(alignment: .leading, spacing: 2) { content() }
+            }
+        }
+    }
+
+    private func subRow(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 10.5)).frame(width: 14).foregroundStyle(ModaTheme.quiet)
+                Text(verbatim: title).font(.system(size: 11.5)).lineLimit(1).truncationMode(.middle).foregroundStyle(ModaTheme.ink)
+                Spacer(minLength: 4)
+            }
+            .padding(.leading, 22).padding(.trailing, 8).frame(height: 23).contentShape(Rectangle())
+        }
+        .buttonStyle(PopoverRowButtonStyle())
     }
 
     private func actionRow(

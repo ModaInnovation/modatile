@@ -131,7 +131,18 @@ final class PlacementController {
     var alwaysShowStripOnDrag = false
     var confirmMinSizeAdjustment = false
     var fillMode: FillMode = .off
+    var excludedBundleIDs: Set<String> = []
     var canUndo: Bool { !history.undo.isEmpty && !isApplying }
+
+    func isExcluded(_ bundleID: String?) -> Bool {
+        guard let normalized = bundleID.flatMap(WorkspaceStore.normalizeBundleID) else { return false }
+        return excludedBundleIDs.contains(normalized)
+    }
+
+    private var excludedMessage: String { tr("此 App 已在排除列表中。", "This app is excluded from tiling.") }
+    private var busyResult: TileActionResult {
+        TileActionResult(succeeded: false, message: tr("正在执行其他布局操作，请稍候再试。", "Another layout action is in progress. Try again in a moment."))
+    }
     var canRecall: Bool { !history.group.isEmpty && !isApplying }
     func groupStatus() async throws -> [GroupMemberStatus] {
         try await windows.groupStatus(history.group)
@@ -291,6 +302,7 @@ final class PlacementController {
 
     private func runDirect(_ action: Action, for app: NSRunningApplication) {
         cancel(forDisplayChange: false, clearQueue: false)
+        if isExcluded(app.bundleIdentifier) { feedback.show(excludedMessage, on: nil); return }
         if action == .restore {
             restoreOriginal(for: app)
             return
@@ -312,22 +324,19 @@ final class PlacementController {
                     tile = cycleState.next(side: .left, windowKey: PlacementHistory.windowKey(for: target))
                 case .rightHalf:
                     tile = cycleState.next(side: .right, windowKey: PlacementHistory.windowKey(for: target))
-                case .topHalf:
-                    cycleState.reset(); tile = .top
-                case .bottomHalf:
-                    cycleState.reset(); tile = .bottom
-                case .fill:
-                    cycleState.reset(); tile = .fill
-                case .center:
-                    cycleState.reset(); tile = .center
-                case .topLeft:
-                    cycleState.reset(); tile = .topLeft
-                case .topRight:
-                    cycleState.reset(); tile = .topRight
-                case .bottomLeft:
-                    cycleState.reset(); tile = .bottomLeft
-                case .bottomRight:
-                    cycleState.reset(); tile = .bottomRight
+                case .topHalf: cycleState.reset(); tile = .top
+                case .bottomHalf: cycleState.reset(); tile = .bottom
+                case .fill: cycleState.reset(); tile = .fill
+                case .center: cycleState.reset(); tile = .center
+                case .firstThird: cycleState.reset(); tile = .firstThird
+                case .centerThird: cycleState.reset(); tile = .centerThird
+                case .lastThird: cycleState.reset(); tile = .lastThird
+                case .leftTwoThirds: cycleState.reset(); tile = .wideLeft
+                case .rightTwoThirds: cycleState.reset(); tile = .wideRight
+                case .topLeft: cycleState.reset(); tile = .topLeft
+                case .topRight: cycleState.reset(); tile = .topRight
+                case .bottomLeft: cycleState.reset(); tile = .bottomLeft
+                case .bottomRight: cycleState.reset(); tile = .bottomRight
                 default:
                     return
                 }
@@ -350,25 +359,102 @@ final class PlacementController {
         guard !isApplying else { return }
         cancel()
         guard let app, app.processIdentifier != getpid() else { report(WindowProblem.unavailable); return }
-        let token = transition(to: .applying)
-        Task { [self] in
-            defer { finishApplying(token: token) }
-            do {
-                let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
-                let screens = Display.current()
-                guard token == sessionToken, let screen = Display.containing(target.frame, in: screens) else { return }
-                cycleState.reset()
-                var result = try await windows.placeDirect(target, tile: tile, display: screen, gap: gap)
-                result.trackSource(in: screens)
-                let desired = tile.frame(in: screen.workArea, gap: gap)
-                if !result.after.matches(target.frame) {
-                    history.record([result], as: .placement)
-                }
-                if result.after.size.exceeds(desired.size) { showSmartFitHUD(on: screen) }
-            } catch {
-                if token == sessionToken { report(error, app: app) }
-            }
+        guard !isExcluded(app.bundleIdentifier) else { feedback.show(excludedMessage, on: nil); return }
+        Task { [self] in _ = await snapActiveWindow(tile, for: app) }
+    }
+
+    func snapActiveWindow(_ tile: Tile, for app: NSRunningApplication?) async -> TileActionResult {
+        guard !isApplying else { return busyResult }
+        guard let app, app.processIdentifier != getpid() else {
+            report(WindowProblem.unavailable); return TileActionResult(succeeded: false, message: WindowProblem.unavailable.localizedDescription)
         }
+        guard !isExcluded(app.bundleIdentifier) else { feedback.show(excludedMessage, on: nil); return TileActionResult(succeeded: false, message: excludedMessage) }
+        let token = transition(to: .applying); defer { finishApplying(token: token) }
+        do {
+            let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+            let screens = Display.current()
+            guard token == sessionToken, let screen = Display.containing(target.frame, in: screens) else {
+                return TileActionResult(succeeded: false, message: WindowProblem.displayMissing.localizedDescription)
+            }
+            cycleState.reset()
+            var result = try await windows.placeDirect(target, tile: tile, display: screen, gap: gap)
+            result.trackSource(in: screens)
+            if !result.after.matches(target.frame) { history.record([result], as: .placement) }
+            if result.after.size.exceeds(tile.frame(in: screen.workArea, gap: gap).size) { showSmartFitHUD(on: screen) }
+            return TileActionResult(succeeded: true, message: tr("已将窗口放到「\(tile.name)」。", "Snapped active window to \(tile.name)."))
+        } catch {
+            if token == sessionToken { report(error, app: app) }
+            return TileActionResult(succeeded: false, message: error.localizedDescription)
+        }
+    }
+
+    func applyTemplate(_ template: Template, preferredApp: NSRunningApplication?) async -> TileActionResult {
+        guard !isApplying else { return busyResult }
+        let screens = Display.current()
+        var display = screens.first
+        if let preferredApp, preferredApp.processIdentifier != getpid(),
+           let focused = try? await windows.focused(pid: preferredApp.processIdentifier, bundleID: preferredApp.bundleIdentifier),
+           let owner = Display.containing(focused.frame, in: screens) { display = owner }
+        guard let display else { return TileActionResult(succeeded: false, message: WindowProblem.displayMissing.localizedDescription) }
+        let board = Board(template, on: display, gap: gap)
+        guard board.problem == nil, !board.zones.isEmpty else {
+            let msg = board.problem ?? WindowProblem.unavailable.localizedDescription
+            feedback.show(msg, on: display); return TileActionResult(succeeded: false, message: msg)
+        }
+        let token = transition(to: .applying); defer { finishApplying(token: token) }
+        do {
+            let list = try await windows.visibleStandardWindows(screens: [display], excludedBundleIDs: excludedBundleIDs)
+            let assignments = zip(list, board.zones).map { Assignment(snapshot: $0.0.snapshot, zone: $0.1) }
+            guard !assignments.isEmpty else {
+                feedback.show(WindowProblem.unavailable.localizedDescription, on: display)
+                return TileActionResult(succeeded: false, message: WindowProblem.unavailable.localizedDescription)
+            }
+            let placed = try await windows.placeZones(assignments, screens: screens)
+            history.record(placed, as: .layout); _ = await windows.foreground(placed)
+            let msg = tr("已应用模板「\(template.title)」：放置 \(placed.count) 扇窗口。",
+                         "Applied template \"\(template.title)\": placed \(placed.count) \(placed.count == 1 ? "window" : "windows").")
+            feedback.show(msg, on: display, tone: .info); return TileActionResult(succeeded: true, message: msg)
+        } catch {
+            if token == sessionToken { report(error, on: display) }
+            return TileActionResult(succeeded: false, message: error.localizedDescription)
+        }
+    }
+
+    func applyProfile(_ profile: WorkspaceProfile) async -> TileActionResult {
+        guard !isApplying else { return busyResult }
+        let screens = Display.current()
+        guard !screens.isEmpty else { return TileActionResult(succeeded: false, message: WindowProblem.displayMissing.localizedDescription) }
+        let token = transition(to: .applying); defer { finishApplying(token: token) }
+        do {
+            let list = try await windows.visibleStandardWindows(screens: screens, excludedBundleIDs: excludedBundleIDs)
+            let plan = profile.planAssignments(windows: list, screens: screens, gap: gap, excludedBundleIDs: excludedBundleIDs)
+            var count = 0
+            if !plan.assignments.isEmpty {
+                let placed = try await windows.placeZones(plan.assignments, screens: screens)
+                count = placed.count; history.record(placed, as: .layout); _ = await windows.foreground(placed)
+            }
+            let summary = WorkspaceApplySummary(placedCount: count, unmatchedCount: plan.unmatchedRules.count,
+                                                skippedExcludedCount: plan.skippedExcludedCount, profileTitle: profile.title)
+            feedback.show(summary.message, on: screens.first, tone: .info)
+            return TileActionResult(succeeded: count > 0, message: summary.message)
+        } catch {
+            if token == sessionToken { report(error, on: screens.first) }
+            return TileActionResult(succeeded: false, message: error.localizedDescription)
+        }
+    }
+
+    func captureProfile(named name: String) async -> (profile: WorkspaceProfile?, message: String) {
+        let screens = Display.current()
+        guard !screens.isEmpty else { return (nil, WindowProblem.displayMissing.localizedDescription) }
+        do {
+            let list = try await windows.visibleStandardWindows(screens: screens, excludedBundleIDs: excludedBundleIDs)
+            guard let profile = WorkspaceProfile.capture(name: name, windows: list, screens: screens, gap: gap, excludedBundleIDs: excludedBundleIDs) else {
+                let msg = tr("没有可捕获的标准窗口。", "No eligible standard windows to capture.")
+                feedback.show(msg, on: screens.first); return (nil, msg)
+            }
+            let msg = tr("已捕获「\(profile.title)」（\(profile.rules.count) 条规则）。", "Captured \"\(profile.title)\" (\(profile.rules.count) rules).")
+            feedback.show(msg, on: screens.first, tone: .info); return (profile, msg)
+        } catch { report(error, on: screens.first); return (nil, error.localizedDescription) }
     }
 
     private func moveDisplay(for app: NSRunningApplication, direction: Int) {
@@ -399,6 +485,7 @@ final class PlacementController {
         guard !isApplying else { return }
         cancel(forDisplayChange: false, clearQueue: false)
         guard let app, app.processIdentifier != getpid() else { report(WindowProblem.unavailable); return }
+        guard !isExcluded(app.bundleIdentifier) else { feedback.show(excludedMessage, on: nil); return }
         let token = transition(to: .applying)
         Task { [self] in
             defer { finishApplying(token: token) }
@@ -447,6 +534,7 @@ final class PlacementController {
         cancel()
         guard !showing else { return }
         guard let app, app.processIdentifier != getpid() else { report(WindowProblem.unavailable); return }
+        guard !isExcluded(app.bundleIdentifier) else { feedback.show(excludedMessage, on: nil); return }
         let token = sessionToken
         Task { [self] in
             do {
@@ -505,7 +593,7 @@ final class PlacementController {
                 let screens = Display.current()
                 guard continuation.board.displays.allSatisfy({ screens.containsDisplay($0, sameGeometry: true) }),
                       continuation.board.gap == gap else { return }
-                let list = try await windows.candidates(for: first.current, on: nil, screens: screens)
+                let list = try await windows.candidates(for: first.current, on: nil, screens: screens, excludedBundleIDs: excludedBundleIDs)
                 try Task.checkCancellation()
                 try await windows.validate(first.current)
                 guard sessionToken == token, !isApplying, front == NSWorkspace.shared.frontmostApplication?.processIdentifier,
@@ -577,7 +665,7 @@ final class PlacementController {
             }
             do {
                 let screens = Display.current()
-                let list = try await windows.candidates(for: target, on: nil, screens: screens)
+                let list = try await windows.candidates(for: target, on: nil, screens: screens, excludedBundleIDs: excludedBundleIDs)
                 guard sessionToken == token else { return }
                 var boards = templates.boards(on: display, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
                 if let continuing {
@@ -656,7 +744,7 @@ final class PlacementController {
                 if token == sessionToken { lookup = nil; pickerPanel.loading(false) }
             }
             do {
-                let list = try await windows.candidates(for: target, on: display, screens: Display.current())
+                let list = try await windows.candidates(for: target, on: display, screens: Display.current(), excludedBundleIDs: excludedBundleIDs)
                 guard sessionToken == token else { return }
                 guard !list.others.isEmpty else {
                     feedback.show(tr("此桌面没有其他可排列的窗口，请检查 App 授权。",
@@ -729,6 +817,7 @@ final class PlacementController {
             guard let resolved, token == sessionToken,
                   NSEvent.pressedMouseButtons & 1 != 0 else { return }
             let bundleID = NSRunningApplication(processIdentifier: resolved.target.window.pid)?.bundleIdentifier
+            guard !isExcluded(bundleID) else { return }
             let allowPointerDrag = await Self.shouldAllowPointerDrag(bundleIdentifier: bundleID) {
                 await self.windows.pointerHitUnavailable(at: resolved.point)
             }
@@ -1052,24 +1141,31 @@ final class PlacementController {
     }
 
     func undo() {
-        guard !isApplying else { return }
-        guard let latest = history.undo.first else { cancel(); report(WindowProblem.expired); return }
+        Task { [self] in _ = await undoAsync() }
+    }
+
+    func undoAsync() async -> TileActionResult {
+        guard !isApplying else { return busyResult }
+        guard let latest = history.undo.first else {
+            cancel(); report(WindowProblem.expired); return TileActionResult(succeeded: false, message: WindowProblem.expired.localizedDescription)
+        }
         cycleState.reset()
         let screens = Display.current()
         let token = transition(to: .applying)
-        Task { [self] in
-            defer { finishApplying(token: token) }
-            let failures = await windows.undo(history.undo, screens: screens)
-            history.finishUndo(failures: failures)
-            if !failures.isEmpty {
-                var messages = [String]()
-                for (_, failure) in failures.sorted(by: { $0.key < $1.key }) {
-                    let message = failure == .unavailable ? tr("已跳过关闭或不可用的窗口。", "Skipped a closed or unavailable window.") : failure.localizedDescription
-                    if !messages.contains(message) { messages.append(message) }
-                }
-                feedback.show(messages.joined(separator: " "), on: screens.display(matching: latest.display))
+        defer { finishApplying(token: token) }
+        let failures = await windows.undo(history.undo, screens: screens)
+        history.finishUndo(failures: failures)
+        if !failures.isEmpty {
+            var messages = [String]()
+            for (_, failure) in failures.sorted(by: { $0.key < $1.key }) {
+                let message = failure == .unavailable ? tr("已跳过关闭或不可用的窗口。", "Skipped a closed or unavailable window.") : failure.localizedDescription
+                if !messages.contains(message) { messages.append(message) }
             }
+            let joined = messages.joined(separator: " ")
+            feedback.show(joined, on: screens.display(matching: latest.display))
+            return TileActionResult(succeeded: false, message: joined)
         }
+        return TileActionResult(succeeded: true, message: tr("已撤销上次布局。", "Undid the last placement."))
     }
 
     func recall(selectingMainFrom app: NSRunningApplication? = nil, member: WindowRef? = nil) {

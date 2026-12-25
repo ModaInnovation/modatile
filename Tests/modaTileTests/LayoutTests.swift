@@ -41,6 +41,12 @@ struct LayoutTests {
                 let br = Tile.bottomRight.frame(in: bounds, gap: gap)
                 #expect(tl.maxX + gap == br.minX)
                 #expect(tl.maxY + gap == br.minY)
+                let t1 = Tile.firstThird.frame(in: bounds, gap: gap)
+                let t2 = Tile.centerThird.frame(in: bounds, gap: gap)
+                let t3 = Tile.lastThird.frame(in: bounds, gap: gap)
+                #expect(t1.maxX + gap == t2.minX)
+                #expect(t2.maxX + gap == t3.minX)
+                #expect(t1.union(t2).union(t3) == expected)
             }
         }
     }
@@ -79,7 +85,7 @@ struct LayoutTests {
     @Test func testPalette() {
         let geometry = PaletteGeometry(width: 494)
         #expect(Tile.groups.flatMap { $0 } == Tile.allCases.filter { $0 != .center })
-        #expect(Tile.allCases.count == 14)
+        #expect(Tile.allCases.count == 17)
         let portrait = PaletteGeometry(width: 588, portrait: true)
         #expect(portrait.groups.first == [.top, .bottom])
         #expect(portrait.hit(CGPoint(x: 42, y: 60)) == .bottom)

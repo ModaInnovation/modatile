@@ -115,20 +115,23 @@ extension WindowService {
                          minimum: minimum(snapshot))
     }
 
-    private nonisolated func scan(pid: pid_t, excluding main: WindowRef, visible: [DesktopWindow],
-                                  visibleByID: [CGWindowID: Int], access: AccessibilityAccess) throws -> [(Int, Snapshot)] {
+    nonisolated func scan(pid: pid_t, excluding main: WindowRef?, visible: [DesktopWindow],
+                          visibleByID: [CGWindowID: Int], access: AccessibilityAccess,
+                          excludedBundleIDs: Set<String>) throws -> [(Int, Snapshot)] {
         try Task.checkCancellation()
-        guard let running = NSRunningApplication(processIdentifier: pid), !running.isHidden,
-              access.permits(running.bundleIdentifier) else { return [] }
+        guard pid != getpid(), let running = NSRunningApplication(processIdentifier: pid), !running.isHidden,
+              access.permits(running.bundleIdentifier),
+              !(running.bundleIdentifier.flatMap(WorkspaceStore.normalizeBundleID).map(excludedBundleIDs.contains) ?? false) else { return [] }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.09)
         guard let windows = app.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return [] }
         return try windows.compactMap { element in
             try Task.checkCancellation()
             let ref = WindowRef(element: element)
-            guard ref != main else { return nil }
+            guard main.map({ ref != $0 }) ?? true else { return nil }
             AXUIElementSetMessagingTimeout(element, 0.18)
-            guard element.attribute(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
+            guard Self.isStandardWindow(role: element.attribute(kAXRoleAttribute) as? String,
+                                        subrole: element.attribute(kAXSubroleAttribute) as? String),
                   let frame = element.frame,
                   let index = visible.index(for: ref, frame: frame, byID: visibleByID),
                   (try? check(element)) != nil else { return nil }
@@ -138,7 +141,9 @@ extension WindowService {
         }
     }
 
-    func candidates(for main: Snapshot, on display: Display?, screens: [Display]) async throws -> WindowList {
+    func candidates(for main: Snapshot, on display: Display?, screens: [Display],
+                    excludedBundleIDs: Set<String> = []) async throws -> WindowList {
+        let normalizedExcluded = Set(excludedBundleIDs.compactMap(WorkspaceStore.normalizeBundleID))
         try await validate(main)
         let visible = DesktopWindow.current().filter { item in
             guard let owner = Display.containing(item.frame, in: screens) else { return false }
@@ -161,7 +166,8 @@ extension WindowService {
                     ordered += batch.map { (index, snapshot) in (index, candidate(snapshot)) }
                 }
                 group.addTask { [self] in
-                    try scan(pid: pid, excluding: main.window, visible: visible, visibleByID: visibleByID, access: access)
+                    try scan(pid: pid, excluding: main.window, visible: visible, visibleByID: visibleByID,
+                             access: access, excludedBundleIDs: normalizedExcluded)
                 }
             }
             for try await batch in group {

@@ -15,7 +15,7 @@ import Testing
         func strip() -> StripContents {
             Templates(defaults: defaults).strip(on: display, screens: [display], gap: 10, separateSpaces: true)
         }
-        #expect(strip().count == 7)
+        #expect(strip().count == 8)
         store.stripSelection = StripSelection(presets: [.halves, .fill], templates: [store.active.id])
         store.active.name = "Renamed"
         store.add(copy: false)
@@ -27,7 +27,7 @@ import Testing
         #expect(strip().count == 0)
         #expect(store.boards(on: display, screens: [display], gap: 10, separateSpaces: true).count == 2)
         store.stripSelection = nil
-        #expect(strip().count == 7)
+        #expect(strip().count == 8)
         #expect(strip().boards.first?.id == store.active.id)
     }
 

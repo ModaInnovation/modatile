@@ -3,20 +3,32 @@ import ModaDesign
 import SwiftUI
 
 struct LayoutPreferences: View {
+    private enum CustomTab: CaseIterable, Hashable { case templates, workspaces, displays }
     @ObservedObject var app: TileController
-    @ViewState private var displays = false
+    @ViewState private var tab: CustomTab = .templates
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ModaSegmentedPicker(tr("自定义", "Custom"), selection: $displays, options: [false, true]) {
-                $0 ? tr("显示器组合", "Display groups") : tr("布局模板", "Templates")
+            ModaSegmentedPicker(tr("自定义", "Custom"), selection: $tab, options: CustomTab.allCases) { item in
+                switch item {
+                case .templates: tr("布局模板", "Templates")
+                case .workspaces: tr("工作区方案", "Workspaces")
+                case .displays: tr("显示器组合", "Display groups")
+                }
             }
 
             ModaSettingsCard(paddingHorizontal: 14, paddingVertical: 14) {
-                if displays {
-                    DisplayEditor(library: app.templates, screens: app.screens, gap: CGFloat(app.gap))
-                } else {
+                switch tab {
+                case .templates:
                     TemplateEditor(library: app.templates, area: app.editorArea, gap: CGFloat(app.gap))
+                case .workspaces:
+                    WorkspaceProfileEditor(
+                        store: app.workspaces,
+                        onCapture: { app.captureCurrentWorkspace() },
+                        onApply: { app.applyProfile($0) }
+                    )
+                case .displays:
+                    DisplayEditor(library: app.templates, screens: app.screens, gap: CGFloat(app.gap))
                 }
             }
         }

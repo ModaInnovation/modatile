@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ModaAppCore
 import ModaDesign
 import ModaDiagnostics
@@ -17,6 +18,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
 
     let shortcuts = Shortcuts.makeModaTile()
     let templates = Templates()
+    let workspaces = WorkspaceStore()
     let loginItem = LoginItemController()
     let permissionMonitor = PermissionMonitor(kinds: [.accessibility])
     let diagnostics: DiagnosticCenter = .shared
@@ -36,6 +38,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     private var settings: ModaSettingsWindow?
     private var onboardingWindow: NSWindow?
     private var displayRefreshTask: Task<Void, Never>?
+    private var excludedSubscription: AnyCancellable?
     @Published var page: SettingsPage = .layouts
     @Published private(set) var access = AccessibilityAccess.current()
     @Published private(set) var screenCaptureAccess = ScreenCaptureAccess.preflight()
@@ -120,6 +123,13 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         placement.alwaysShowStripOnDrag = alwaysShowStripOnDrag
         placement.confirmMinSizeAdjustment = confirmMinSizeAdjustment
         placement.gap = CGFloat(gap)
+        placement.excludedBundleIDs = workspaces.excludedSet
+        excludedSubscription = workspaces.$excludedBundleIDs.dropFirst().sink { [weak self] _ in
+            guard let self else { return }
+            placement.excludedBundleIDs = workspaces.excludedSet
+            syncDiagnosticSnapshot()
+        }
+        wireIntentBridge()
         placement.needsAccess = { [weak self] app in
             self?.page = .layouts
             self?.showSettings()
@@ -255,6 +265,59 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     func selectMain(from app: NSRunningApplication?) { placement.recall(selectingMainFrom: app) }
     func undoLayout() { placement.undo() }
     func restoreOriginal(for app: NSRunningApplication?) { placement.restoreOriginal(for: app) }
+    func applyTemplate(_ template: Template) { Task { [self] in _ = await placement.applyTemplate(template, preferredApp: resolvedTargetApp()) } }
+    func applyProfile(_ profile: WorkspaceProfile) { Task { [self] in _ = await placement.applyProfile(profile) } }
+    func captureCurrentWorkspace() {
+        Task { [self] in
+            let name = tr("工作区 \(workspaces.profiles.count + 1)", "Workspace \(workspaces.profiles.count + 1)")
+            let outcome = await placement.captureProfile(named: name)
+            if let profile = outcome.profile { workspaces.save(profile); syncDiagnosticSnapshot() }
+        }
+    }
+
+    private func wireIntentBridge() {
+        let bridge = TileIntentBridge.shared
+        bridge.performSnap = { [weak self] tile in
+            guard let self else { return TileIntentBridge.unavailable }
+            return await placement.snapActiveWindow(tile, for: resolvedTargetApp())
+        }
+        bridge.performTemplate = { [weak self] query in
+            guard let self else { return TileIntentBridge.unavailable }
+            guard let template = templates.resolveTemplate(query) else {
+                return TileActionResult(succeeded: false, message: tr("未找到模板：\(query)。", "Template not found: \(query)."))
+            }
+            return await placement.applyTemplate(template, preferredApp: resolvedTargetApp())
+        }
+        bridge.performProfile = { [weak self] query in
+            guard let self else { return TileIntentBridge.unavailable }
+            guard let profile = workspaces.resolveProfile(query) else {
+                return TileActionResult(succeeded: false, message: tr("未找到工作区：\(query)。", "Workspace profile not found: \(query)."))
+            }
+            return await placement.applyProfile(profile)
+        }
+        bridge.performUndo = { [weak self] in
+            guard let self else { return TileIntentBridge.unavailable }
+            return await placement.undoAsync()
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) { for url in urls.prefix(4) { handleDeepLink(url) } }
+
+    func handleDeepLink(_ url: URL) {
+        do {
+            let route = try DeepLinkRouter.parse(url)
+            Task {
+                switch route {
+                case .snap(let tile): _ = await TileIntentBridge.shared.runSnap(tile)
+                case .template(let query): _ = await TileIntentBridge.shared.runTemplate(query)
+                case .profile(let query): _ = await TileIntentBridge.shared.runProfile(query)
+                case .undo: _ = await TileIntentBridge.shared.runUndo()
+                }
+            }
+        } catch {
+            diagnostics.warning(category: "deeplink", event: "rejected", fields: ["reason": String(describing: error)])
+        }
+    }
 
     func showOnboarding() {
         placement.cancel()
@@ -318,6 +381,10 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        TileIntentBridge.shared.performSnap = nil
+        TileIntentBridge.shared.performTemplate = nil
+        TileIntentBridge.shared.performProfile = nil
+        TileIntentBridge.shared.performUndo = nil
         displayRefreshTask?.cancel()
         permissionMonitor.stopPolling()
         placement.stop()
@@ -362,7 +429,9 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             dragTrigger: trigger,
             fillMode: fillMode,
             windowGap: gap,
-            loginItemEnabled: loginItem.isEnabled
+            loginItemEnabled: loginItem.isEnabled,
+            workspaceProfileCount: workspaces.profiles.count,
+            excludedAppCount: workspaces.excludedSet.count
         )
     }
 

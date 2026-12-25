@@ -26,5 +26,14 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSAccessibilityUsageDescription</key><string>modaTile moves and resizes windows when you choose a layout.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLName</key><string>com.modainnovation.modatile.url</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>modatile</string></array>
+        </dict>
+    </array>
 </dict>
 </plist>
