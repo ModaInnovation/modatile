@@ -264,10 +264,10 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
                 UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
                 self?.onboardingWindow?.close()
                 self?.onboardingWindow = nil
-            }
+            }.appLocale()
             let host = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: host)
-            window.title = tr("欢迎使用 modaTile", "Welcome to modaTile")
+            window.title = OnboardingView.windowTitle
             window.styleMask = [.titled, .closable, .fullSizeContentView]
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
@@ -297,6 +297,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             for (index, delay) in delays.enumerated() {
                 if index > 0 { try? await Task.sleep(for: delay) }
                 guard !Task.isCancelled, let self else { return }
+                if index > 0 { self.placement.invalidateDisplayCache() }
                 self.screens = Display.current()
                 self.syncDiagnosticSnapshot()
             }
@@ -336,6 +337,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
 
     @objc private func applyLanguageChange() {
         settings?.title = SettingsView.windowTitle
+        onboardingWindow?.title = OnboardingView.windowTitle
         if NSApp.activationPolicy() == .regular { buildMainMenu() }
         placement.refreshLanguage()
         shortcuts.message = ""

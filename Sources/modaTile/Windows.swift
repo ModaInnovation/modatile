@@ -125,12 +125,82 @@ extension AXUIElement {
 }
 
 actor WindowService {
+    nonisolated static let validateFrameTolerance: CGFloat = 2
+    private static let enhancedUIAttribute = "AXEnhancedUserInterface"
+
     private var measurements: [(window: WindowRef, minimum: CGSize, accepted: CGSize)] = []
     private let system = AXUIElementCreateSystemWide()
     private var isSerialBusy = false
     private var serialWaiters: [CheckedContinuation<Void, Never>] = []
 
     init() { AXUIElementSetMessagingTimeout(system, 0.18) }
+
+    nonisolated static func matchesValidatedFrame(_ current: CGRect, expected: CGRect) -> Bool {
+        current.matches(expected, tolerance: validateFrameTolerance)
+    }
+
+    nonisolated static func isStandardWindow(role: String?, subrole: @autoclosure () -> String?) -> Bool {
+        role == kAXWindowRole && subrole() == kAXStandardWindowSubrole
+    }
+
+    nonisolated static func validateWindowAttributes(
+        fullScreen: @autoclosure () -> Bool,
+        role: @autoclosure () -> String?,
+        subrole: @autoclosure () -> String?,
+        minimized: @autoclosure () -> Bool,
+        modal: @autoclosure () -> Bool,
+        canMove: @autoclosure () -> Bool,
+        canResize: @autoclosure () -> Bool
+    ) throws {
+        if fullScreen() { throw WindowProblem.fullScreen }
+        guard isStandardWindow(role: role(), subrole: subrole()),
+              !minimized(),
+              !modal() else { throw WindowProblem.unavailable }
+        guard canMove(), canResize() else { throw WindowProblem.fixed }
+    }
+
+    nonisolated static func resolvePointerWindow<Element>(
+        status: AXError,
+        hit: Element?,
+        windowForHit: (Element) -> Element?,
+        fallback: () -> Element?
+    ) -> Element? {
+        (status == .success ? hit.map { windowForHit($0) ?? $0 } : nil) ?? fallback()
+    }
+
+    private static func readEnhancedUI(for pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.18)
+        return app.attribute(enhancedUIAttribute) as? Bool == true
+    }
+
+    private static func writeEnhancedUI(_ enabled: Bool, for pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.18)
+        return AXUIElementSetAttributeValue(
+            app,
+            enhancedUIAttribute as CFString,
+            enabled ? kCFBooleanTrue : kCFBooleanFalse
+        ) == .success
+    }
+
+    // Electron/Chromium apps animate or drop AX frame writes when AXEnhancedUserInterface is enabled.
+    static func withEnhancedUIDisabled<T>(
+        for pid: pid_t,
+        read: (pid_t) -> Bool = WindowService.readEnhancedUI,
+        write: (Bool, pid_t) -> Bool = WindowService.writeEnhancedUI,
+        _ operation: () async throws -> T
+    ) async rethrows -> T {
+        guard pid > 0 else { return try await operation() }
+        let wasEnhanced = read(pid)
+        let disabled = wasEnhanced && write(false, pid)
+        defer {
+            if disabled { _ = write(true, pid) }
+        }
+        return try await operation()
+    }
 
     // 严格 FIFO 异步互斥锁，避免跨 await Task.sleep 的 actor 重入交错写入窗口。
     func serialize<T>(_ operation: () async throws -> T) async rethrows -> T {
@@ -151,11 +221,15 @@ actor WindowService {
 
     nonisolated func check(_ element: AXUIElement) throws {
         AXUIElementSetMessagingTimeout(element, 0.18)
-        if element.attribute("AXFullScreen") as? Bool == true { throw WindowProblem.fullScreen }
-        guard element.attribute(kAXRoleAttribute) as? String == kAXWindowRole,
-              element.attribute(kAXMinimizedAttribute) as? Bool != true,
-              element.attribute(kAXModalAttribute) as? Bool != true else { throw WindowProblem.unavailable }
-        guard element.canWrite(kAXPositionAttribute), element.canWrite(kAXSizeAttribute) else { throw WindowProblem.fixed }
+        try Self.validateWindowAttributes(
+            fullScreen: element.attribute("AXFullScreen") as? Bool == true,
+            role: element.attribute(kAXRoleAttribute) as? String,
+            subrole: element.attribute(kAXSubroleAttribute) as? String,
+            minimized: element.attribute(kAXMinimizedAttribute) as? Bool == true,
+            modal: element.attribute(kAXModalAttribute) as? Bool == true,
+            canMove: element.canWrite(kAXPositionAttribute),
+            canResize: element.canWrite(kAXSizeAttribute)
+        )
     }
 
     func focused(pid: pid_t, bundleID: String?) throws -> Snapshot {
@@ -187,11 +261,23 @@ actor WindowService {
         var hit: AXUIElement?
         let status = AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit)
         let hitUnavailable = status != .success || hit == nil
-        let window = status == .success ? hit?.child(kAXWindowAttribute) ?? hit : nil
-            ?? windowMatchingDesktopFrame(at: point)
+        let window = Self.resolvePointerWindow(
+            status: status,
+            hit: hit,
+            windowForHit: { element in
+                AXUIElementSetMessagingTimeout(element, 0.18)
+                return element.child(kAXWindowAttribute)
+            },
+            fallback: { windowMatchingDesktopFrame(at: point) }
+        )
         guard let window else { return nil }
+        AXUIElementSetMessagingTimeout(window, 0.18)
         var pid: pid_t = 0
         guard AXUIElementGetPid(window, &pid) == .success, pid != getpid(),
+              Self.isStandardWindow(
+                  role: window.attribute(kAXRoleAttribute) as? String,
+                  subrole: window.attribute(kAXSubroleAttribute) as? String
+              ),
               let frame = window.frame,
               !titleBarOnly || DragOrigin(frame: frame, point: point).onTitleBar
                   || (hitUnavailable
@@ -199,8 +285,7 @@ actor WindowService {
                           bundleIdentifier: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
                           frame: frame,
                           point: point
-                      )),
-              window.attribute(kAXRoleAttribute) as? String == kAXWindowRole else { return nil }
+                      )) else { return nil }
         var snapshot = Snapshot(window: WindowRef(element: window), frame: frame)
         let visible = DesktopWindow.current()
         snapshot.desktopID = visible.resolveID(for: snapshot.window, frame: frame)
@@ -216,6 +301,9 @@ actor WindowService {
         let application = AXUIElementCreateApplication(desktop.pid)
         AXUIElementSetMessagingTimeout(application, 0.18)
         guard let windows = application.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        for element in windows {
+            AXUIElementSetMessagingTimeout(element, 0.18)
+        }
         let axWindows = windows.filter { $0.attribute(kAXRoleAttribute) as? String == kAXWindowRole }
         if let exact = axWindows.first(where: { AXWindowIdentifier.windowID(for: $0) == desktop.id }) {
             return exact
@@ -227,6 +315,7 @@ actor WindowService {
                   allowPointerDrag: Bool = false) throws -> Bool {
         guard (start.onTitleBar || allowPointerDrag),
               hypot(pointer.x - start.point.x, pointer.y - start.point.y) >= 3 else { return false }
+        AXUIElementSetMessagingTimeout(window.element, 0.18)
         if let frame = window.element.frame, start.moved(to: frame, pointer: pointer) {
             try check(window.element)
             return true
@@ -253,7 +342,10 @@ actor WindowService {
         return AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit) != .success || hit == nil
     }
 
-    func frame(of window: WindowRef) -> CGRect? { window.element.frame }
+    func frame(of window: WindowRef) -> CGRect? {
+        AXUIElementSetMessagingTimeout(window.element, 0.18)
+        return window.element.frame
+    }
 
     func minimum(_ snapshot: Snapshot) -> CGSize {
         guard let known = measurements.first(where: { $0.window == snapshot.window }) else { return .zero }
@@ -296,29 +388,34 @@ actor WindowService {
     private func write(_ element: AXUIElement, frame: CGRect) async -> CGRect? {
         // 跨屏时先缩小以便移入小屏，再按目标屏幕约束重设尺寸。部分 App 会异步提交位置，
         // 位置落地后最多补写一次尺寸，避免反复写入造成窗口二次移动卡顿。
-        guard var actual = element.frame else { return nil }
-        func waitForFrame() async -> Bool {
-            try? await Task.sleep(for: .milliseconds(12))
-            guard let next = element.frame else { return false }
-            actual = next
-            return true
+        var pid: pid_t = 0
+        _ = AXUIElementGetPid(element, &pid)
+        return await Self.withEnhancedUIDisabled(for: pid) {
+            AXUIElementSetMessagingTimeout(element, 0.18)
+            guard var actual = element.frame else { return nil }
+            func waitForFrame() async -> Bool {
+                try? await Task.sleep(for: .milliseconds(12))
+                guard let next = element.frame else { return false }
+                actual = next
+                return true
+            }
+            if !actual.size.matches(frame.size, tolerance: 1) {
+                guard element.resize(frame.size), await waitForFrame() else { return actual }
+            }
+            if !actual.origin.matches(frame.origin, tolerance: 1) {
+                guard element.position(frame.origin), await waitForFrame() else { return actual }
+            }
+            if !actual.size.matches(frame.size, tolerance: 1) {
+                guard element.resize(frame.size), await waitForFrame() else { return actual }
+            }
+            if !actual.origin.matches(frame.origin, tolerance: 1) {
+                guard element.position(frame.origin), await waitForFrame() else { return actual }
+            }
+            if !actual.size.matches(frame.size, tolerance: 1) {
+                guard element.resize(frame.size), await waitForFrame() else { return actual }
+            }
+            return actual
         }
-        if !actual.size.matches(frame.size, tolerance: 1) {
-            guard element.resize(frame.size), await waitForFrame() else { return actual }
-        }
-        if !actual.origin.matches(frame.origin, tolerance: 1) {
-            guard element.position(frame.origin), await waitForFrame() else { return actual }
-        }
-        if !actual.size.matches(frame.size, tolerance: 1) {
-            guard element.resize(frame.size), await waitForFrame() else { return actual }
-        }
-        if !actual.origin.matches(frame.origin, tolerance: 1) {
-            guard element.position(frame.origin), await waitForFrame() else { return actual }
-        }
-        if !actual.size.matches(frame.size, tolerance: 1) {
-            guard element.resize(frame.size), await waitForFrame() else { return actual }
-        }
-        return actual
     }
 
     func restore(_ original: Snapshot, ifUnchanged expected: CGRect? = nil) async throws {
@@ -331,7 +428,7 @@ actor WindowService {
         let element = original.window.element
         try check(element)
         guard let current = element.frame else { throw WindowProblem.unavailable }
-        if let expected, !current.matches(expected) { throw WindowProblem.changed }
+        if let expected, !Self.matchesValidatedFrame(current, expected: expected) { throw WindowProblem.changed }
         if current.matches(original.frame, tolerance: 0) { return }
         guard let actual = await write(element, frame: original.frame), actual.matches(original.frame, tolerance: 2) else {
             throw WindowProblem.restore
@@ -455,7 +552,7 @@ actor WindowService {
         guard let app else { throw WindowProblem.unavailable }
         guard AccessibilityAccess.current().permits(app.bundleIdentifier) else { throw WindowProblem.permission }
         try check(snapshot.window.element)
-        guard let current = snapshot.window.element.frame, current.matches(snapshot.frame, tolerance: 0) else { throw WindowProblem.changed }
+        guard let current = snapshot.window.element.frame, Self.matchesValidatedFrame(current, expected: snapshot.frame) else { throw WindowProblem.changed }
         guard await isVisible(snapshot.window, frame: current, id: snapshot.desktopID ?? id) else { throw WindowProblem.offSpace }
     }
 

@@ -91,6 +91,8 @@ final class PlacementController {
 
     let templates: Templates
     private let windows = WindowService()
+    private let displayProvider: @MainActor () -> [Display]
+    private var cachedDisplays: [Display]?
     private let dockPanel = SnapDockPanel()
     private let pickerPanel = QuickPickerPanel()
     private let feedback = Feedback()
@@ -139,15 +141,16 @@ final class PlacementController {
     var canContinue: Bool { history.continuation != nil && !isApplying }
     var needsMain: Bool { history.needsMain && canRecall }
 
-    init(templates: Templates) {
+    init(templates: Templates, displayProvider: @escaping @MainActor () -> [Display] = Display.current) {
         self.templates = templates
+        self.displayProvider = displayProvider
         dockPanel.contentsFor = { [weak self] screen in
             guard let self else { return StripContents() }
-            return templates.strip(on: screen, screens: Display.current(), gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
+            return templates.strip(on: screen, screens: self.currentDisplays(), gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
         }
         pickerPanel.contentsFor = { [weak self] screen in
             guard let self else { return StripContents() }
-            let quick = templates.quickLayout(on: screen, screens: Display.current(), gap: gap)
+            let quick = templates.quickLayout(on: screen, screens: self.currentDisplays(), gap: gap)
             return StripContents(boards: [quick].compactMap { $0 })
         }
         pickerPanel.onArrange = { [weak self] in self?.arrange() }
@@ -223,7 +226,27 @@ final class PlacementController {
         feedback.orderOut(nil)
     }
 
+    func currentDisplays() -> [Display] {
+        if let cachedDisplays { return cachedDisplays }
+        let displays = displayProvider()
+        if !displays.isEmpty { cachedDisplays = displays }
+        return displays
+    }
+
+    func invalidateDisplayCache() {
+        cachedDisplays = nil
+    }
+
+    static func shouldAllowPointerDrag(
+        bundleIdentifier: String?,
+        pointerHitUnavailable: () async -> Bool
+    ) async -> Bool {
+        guard AppDragQuirks.quirk(for: bundleIdentifier) != nil else { return false }
+        return await pointerHitUnavailable()
+    }
+
     func screenChanged() {
+        invalidateDisplayCache()
         cancel(forDisplayChange: true)
     }
 
@@ -295,7 +318,7 @@ final class PlacementController {
             defer { finishApplying(token: token) }
             do {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
-                let screens = Display.current()
+                let screens = currentDisplays()
                 guard token == sessionToken, let screen = Display.containing(target.frame, in: screens) else { return }
                 let tile: Tile
                 switch action {
@@ -346,7 +369,7 @@ final class PlacementController {
             defer { finishApplying(token: token) }
             do {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
-                let screens = Display.current()
+                let screens = currentDisplays()
                 guard token == sessionToken, let screen = Display.containing(target.frame, in: screens) else { return }
                 cycleState.reset()
                 var result = try await windows.placeDirect(target, tile: tile, display: screen, gap: gap)
@@ -368,7 +391,7 @@ final class PlacementController {
             defer { finishApplying(token: token) }
             do {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
-                let screens = Display.current()
+                let screens = currentDisplays()
                 guard token == sessionToken, let source = Display.containing(target.frame, in: screens) else { return }
                 guard let destination = Display.adjacent(to: source, in: screens, direction: direction) else {
                     feedback.show(tr("当前仅连接一个显示器。", "Only one display is connected."), on: source)
@@ -397,11 +420,12 @@ final class PlacementController {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
                 guard token == sessionToken else { return }
                 let key = PlacementHistory.windowKey(for: target)
+                let screens = currentDisplays()
                 guard let original = history.originalFrame(for: key) else {
-                    feedback.show(tr("这扇窗口没有已保存的原始尺寸。", "No saved original size for this window."), on: Display.containing(target.frame, in: Display.current()))
+                    feedback.show(tr("这扇窗口没有已保存的原始尺寸。", "No saved original size for this window."), on: Display.containing(target.frame, in: screens))
                     return
                 }
-                let frame = Display.reachable(original, near: target.frame, in: Display.current(), gap: gap)
+                let frame = Display.reachable(original, near: target.frame, in: screens, gap: gap)
                 let restoreSnapshot = Snapshot(window: target.window, frame: frame, desktopID: target.desktopID)
                 try await windows.restore(restoreSnapshot)
                 history.clearOriginalFrame(for: key)
@@ -441,7 +465,7 @@ final class PlacementController {
         Task { [self] in
             do {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
-                guard token == sessionToken, let screen = Display.containing(target.frame, in: Display.current()) else { return }
+                guard token == sessionToken, let screen = Display.containing(target.frame, in: currentDisplays()) else { return }
                 let suggestion = await windows.suggestion(last, for: target, on: screen, gap: gap)
                 guard token == sessionToken else { return }
                 sessionState = .picking(PickerSession(target: target, display: screen))
@@ -462,7 +486,7 @@ final class PlacementController {
     func continueArranging(draft: [Int: Snapshot] = [:]) {
         guard canContinue, let last, last.desktopID != nil, let continuation = history.continuation else { return }
         cancel()
-        let screens = Display.current()
+        let screens = currentDisplays()
         guard continuation.board.displays.allSatisfy({ screens.containsDisplay($0, sameGeometry: true) }),
               continuation.board.gap == gap,
               let display = screens.display(matching: last.display, sameGeometry: true) else {
@@ -492,7 +516,7 @@ final class PlacementController {
             do {
                 // 首窗落位后再查找，快速连续拖窗或继续输入时取消建议。
                 try await Task.sleep(for: .milliseconds(110))
-                let screens = Display.current()
+                let screens = currentDisplays()
                 guard continuation.board.displays.allSatisfy({ screens.containsDisplay($0, sameGeometry: true) }),
                       continuation.board.gap == gap else { return }
                 let list = try await windows.candidates(for: first.current, on: nil, screens: screens)
@@ -536,7 +560,7 @@ final class PlacementController {
     private func fill(_ picker: FillPicker) {
         let assignments = picker.assignments
         guard !isApplying, !assignments.isEmpty, pickerPanel.fillPicker === picker else { return }
-        let screens = Display.current()
+        let screens = currentDisplays()
         guard picker.screens == screens, picker.board.gap == gap else { cancel(); report(WindowProblem.changed); return }
         let first = picker.first
         let token = transition(to: .applying)
@@ -566,7 +590,7 @@ final class PlacementController {
                 if token == sessionToken { lookup = nil; pickerPanel.loading(false) }
             }
             do {
-                let screens = Display.current()
+                let screens = currentDisplays()
                 let list = try await windows.candidates(for: target, on: nil, screens: screens)
                 guard sessionToken == token else { return }
                 var boards = templates.boards(on: display, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
@@ -618,7 +642,7 @@ final class PlacementController {
                 if shouldSuggest { suggestWindows() }
             }
             if afterDrag { try? await Task.sleep(for: .milliseconds(45)) }
-            let screens = Display.current()
+            let screens = currentDisplays()
             guard token == sessionToken,
                   entries.allSatisfy({ $0.zone.screens.allSatisfy { screens.containsDisplay($0, sameGeometry: true) } }) else { return }
             do {
@@ -646,7 +670,7 @@ final class PlacementController {
                 if token == sessionToken { lookup = nil; pickerPanel.loading(false) }
             }
             do {
-                let list = try await windows.candidates(for: target, on: display, screens: Display.current())
+                let list = try await windows.candidates(for: target, on: display, screens: currentDisplays())
                 guard sessionToken == token else { return }
                 guard !list.others.isEmpty else {
                     feedback.show(tr("此桌面没有其他可排列的窗口，请检查 App 授权。",
@@ -718,7 +742,10 @@ final class PlacementController {
             }
             guard let resolved, token == sessionToken,
                   NSEvent.pressedMouseButtons & 1 != 0 else { return }
-            let allowPointerDrag = await windows.pointerHitUnavailable(at: resolved.point)
+            let bundleID = NSRunningApplication(processIdentifier: resolved.target.window.pid)?.bundleIdentifier
+            let allowPointerDrag = await Self.shouldAllowPointerDrag(bundleIdentifier: bundleID) {
+                await self.windows.pointerHitUnavailable(at: resolved.point)
+            }
             guard token == sessionToken, NSEvent.pressedMouseButtons & 1 != 0 else { return }
             let drag = DragSession(start: resolved.point, original: resolved.target, allowPointerDrag: allowPointerDrag)
             sessionState = .dragging(drag)
@@ -754,7 +781,7 @@ final class PlacementController {
             return
         }
         guard !drag.checking else { return }
-        let screens = Display.current()
+        let screens = currentDisplays()
         guard let screen = screens.first(where: { $0.holds(point) }) else { return }
         let showsStripImmediately = !trigger.snapsToEdges(alwaysShowStrip: alwaysShowStripOnDrag)
         if drag.engaged {
@@ -910,7 +937,7 @@ final class PlacementController {
             return
         }
         if let hit = dockPanel.zone(at: point) {
-            let board = templates.boards(on: hit.zone.display, screens: Display.current(), gap: gap,
+            let board = templates.boards(on: hit.zone.display, screens: currentDisplays(), gap: gap,
                                          separateSpaces: NSScreen.screensHaveSeparateSpaces).first { $0.id == hit.boardID }
             placeZones([Assignment(snapshot: drag.original, zone: hit.zone)], afterDrag: true, board: board)
             return
@@ -950,7 +977,7 @@ final class PlacementController {
             }
             // 鼠标松开后先让原 App 结束系统拖移，再写入最终位置。
             if afterDrag { try? await Task.sleep(for: .milliseconds(45)) }
-            let screens = Display.current()
+            let screens = currentDisplays()
             guard sessionToken == token, screens.containsDisplay(screen, sameGeometry: true) else { return }
             do {
                 let outcome = try await windows.place(
@@ -1004,7 +1031,7 @@ final class PlacementController {
     }
 
     private func adjust(_ request: Adjustment, compare: Bool = false) {
-        guard !isApplying, Display.current().containsDisplay(request.display, sameGeometry: true) else { cancel(); return }
+        guard !isApplying, currentDisplays().containsDisplay(request.display, sameGeometry: true) else { cancel(); return }
         let token = transition(to: .applying)
         Task { [self] in
             defer { finishApplying(token: token) }
@@ -1042,7 +1069,7 @@ final class PlacementController {
         guard !isApplying else { return }
         guard let latest = history.undo.first else { cancel(); report(WindowProblem.expired); return }
         cycleState.reset()
-        let screens = Display.current()
+        let screens = currentDisplays()
         let token = transition(to: .applying)
         Task { [self] in
             defer { finishApplying(token: token) }
