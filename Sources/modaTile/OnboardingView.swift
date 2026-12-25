@@ -5,6 +5,8 @@ import ModaPermissions
 import SwiftUI
 
 struct OnboardingView: View {
+    static var windowTitle: String { tr("欢迎使用 modaTile", "Welcome to modaTile") }
+
     @ObservedObject var app: TileController
     let onFinish: () -> Void
 

@@ -203,6 +203,7 @@ extension WindowService {
         let window = member.before.window
         guard let app = NSRunningApplication(processIdentifier: window.pid), !app.isTerminated else { return .unavailable }
         guard AccessibilityAccess.current().permits(app.bundleIdentifier) else { return .permission }
+        AXUIElementSetMessagingTimeout(window.element, 0.18)
         if app.isHidden || window.element.attribute(kAXMinimizedAttribute) as? Bool == true { return .minimized }
         guard (try? check(window.element)) != nil, let frame = window.element.frame else { return .unavailable }
         guard let id = member.desktopID else { return .identity }

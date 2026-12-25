@@ -223,7 +223,16 @@ final class PlacementController {
         feedback.orderOut(nil)
     }
 
+    static func shouldAllowPointerDrag(
+        bundleIdentifier: String?,
+        pointerHitUnavailable: () async -> Bool
+    ) async -> Bool {
+        guard AppDragQuirks.quirk(for: bundleIdentifier) != nil else { return false }
+        return await pointerHitUnavailable()
+    }
+
     func screenChanged() {
+        Display.invalidateMetadataCache()
         cancel(forDisplayChange: true)
     }
 
@@ -397,11 +406,12 @@ final class PlacementController {
                 let target = try await windows.focused(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
                 guard token == sessionToken else { return }
                 let key = PlacementHistory.windowKey(for: target)
+                let screens = Display.current()
                 guard let original = history.originalFrame(for: key) else {
-                    feedback.show(tr("这扇窗口没有已保存的原始尺寸。", "No saved original size for this window."), on: Display.containing(target.frame, in: Display.current()))
+                    feedback.show(tr("这扇窗口没有已保存的原始尺寸。", "No saved original size for this window."), on: Display.containing(target.frame, in: screens))
                     return
                 }
-                let frame = Display.reachable(original, near: target.frame, in: Display.current(), gap: gap)
+                let frame = Display.reachable(original, near: target.frame, in: screens, gap: gap)
                 let restoreSnapshot = Snapshot(window: target.window, frame: frame, desktopID: target.desktopID)
                 try await windows.restore(restoreSnapshot)
                 history.clearOriginalFrame(for: key)
@@ -718,7 +728,10 @@ final class PlacementController {
             }
             guard let resolved, token == sessionToken,
                   NSEvent.pressedMouseButtons & 1 != 0 else { return }
-            let allowPointerDrag = await windows.pointerHitUnavailable(at: resolved.point)
+            let bundleID = NSRunningApplication(processIdentifier: resolved.target.window.pid)?.bundleIdentifier
+            let allowPointerDrag = await Self.shouldAllowPointerDrag(bundleIdentifier: bundleID) {
+                await self.windows.pointerHitUnavailable(at: resolved.point)
+            }
             guard token == sessionToken, NSEvent.pressedMouseButtons & 1 != 0 else { return }
             let drag = DragSession(start: resolved.point, original: resolved.target, allowPointerDrag: allowPointerDrag)
             sessionState = .dragging(drag)
