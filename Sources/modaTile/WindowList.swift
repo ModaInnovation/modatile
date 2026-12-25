@@ -191,6 +191,7 @@ extension WindowService {
     }
 
     func focus(_ window: WindowRef, in app: AXUIElement) -> Bool {
+        AXUIElementSetMessagingTimeout(app, 0.18)
         AXUIElementSetMessagingTimeout(window.element, 0.18)
         let raised = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         if app.child(kAXFocusedWindowAttribute).map({ CFEqual($0, window.element) }) != true {

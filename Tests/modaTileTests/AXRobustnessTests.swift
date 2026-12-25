@@ -15,8 +15,9 @@ struct AXRobustnessTests {
     private struct SampleError: Error {}
 
     @Test func enhancedUIDisabledRestoresOnlyWhenOriginallyEnabledAndDisabled() async {
+        let service = WindowService()
         var writes: [Bool] = []
-        let result = await WindowService.withEnhancedUIDisabled(
+        let result = await service.withEnhancedUIDisabled(
             for: 123,
             read: { _ in true },
             write: { value, _ in
@@ -33,7 +34,7 @@ struct AXRobustnessTests {
         var throwWrites: [Bool] = []
         var caught = false
         do {
-            try await WindowService.withEnhancedUIDisabled(
+            try await service.withEnhancedUIDisabled(
                 for: 123,
                 read: { _ in true },
                 write: { value, _ in
@@ -53,7 +54,7 @@ struct AXRobustnessTests {
         #expect(throwWrites == [false, true])
 
         var untouchedWrites: [Bool] = []
-        let untouched = await WindowService.withEnhancedUIDisabled(
+        let untouched = await service.withEnhancedUIDisabled(
             for: 123,
             read: { _ in false },
             write: { value, _ in
@@ -65,7 +66,7 @@ struct AXRobustnessTests {
         #expect(untouchedWrites.isEmpty)
 
         var failedDisableWrites: [Bool] = []
-        let afterFailedDisable = await WindowService.withEnhancedUIDisabled(
+        let afterFailedDisable = await service.withEnhancedUIDisabled(
             for: 123,
             read: { _ in true },
             write: { value, _ in
@@ -78,7 +79,7 @@ struct AXRobustnessTests {
 
         var invalidReadCalled = false
         var invalidWriteCalled = false
-        let skipped = await WindowService.withEnhancedUIDisabled(
+        let skipped = await service.withEnhancedUIDisabled(
             for: 0,
             read: { _ in invalidReadCalled = true; return true },
             write: { _, _ in invalidWriteCalled = true; return true }
@@ -86,6 +87,102 @@ struct AXRobustnessTests {
         #expect(skipped == 7)
         #expect(!invalidReadCalled)
         #expect(!invalidWriteCalled)
+
+        // Nested/overlapping scopes for the same PID ref-count disable/restore so inner exit never re-enables early.
+        var nestedReads = 0
+        var nestedWrites: [Bool] = []
+        await service.withEnhancedUIDisabled(
+            for: 456,
+            read: { _ in nestedReads += 1; return true },
+            write: { value, _ in nestedWrites.append(value); return true }
+        ) {
+            #expect(nestedReads == 1)
+            #expect(nestedWrites == [false])
+            await service.withEnhancedUIDisabled(
+                for: 456,
+                read: { _ in nestedReads += 1; return false },
+                write: { value, _ in nestedWrites.append(value); return true }
+            ) {
+                #expect(nestedReads == 1)
+                #expect(nestedWrites == [false])
+            }
+            #expect(nestedWrites == [false])
+        }
+        #expect(nestedReads == 1)
+        #expect(nestedWrites == [false, true])
+    }
+
+    @Test func moveFrameKeepsAlignedRepositionInsideEnhancedUIDisabled() async throws {
+        let service = WindowService()
+        let workArea = primary.workArea
+        let target = Tile.right.frame(in: workArea, gap: 10)
+        let widerActual = CGRect(x: target.minX, y: target.minY, width: target.width + 80, height: target.height)
+        let expectedOrigin = WindowService.alignedOrigin(size: widerActual.size, target: target, tile: .right, area: workArea)
+        let aligned = CGRect(origin: expectedOrigin, size: widerActual.size)
+
+        var events: [String] = []
+        var capturedOrigin: CGPoint?
+        let result = try await service.moveFrame(
+            pid: 789,
+            target: target,
+            tile: .right,
+            workArea: workArea,
+            alignmentArea: workArea,
+            readEnhancedUI: { _ in true },
+            writeEnhancedUI: { value, _ in
+                events.append("enhanced:\(value)")
+                return true
+            },
+            writeFrame: { _ in
+                events.append("write")
+                return widerActual
+            },
+            reposition: { origin in
+                events.append("reposition")
+                capturedOrigin = origin
+            },
+            currentFrame: {
+                events.append("frame")
+                return aligned
+            }
+        )
+        #expect(result == aligned)
+        #expect(capturedOrigin == expectedOrigin)
+        #expect(events == ["enhanced:false", "write", "reposition", "frame", "enhanced:true"])
+
+        var failureEvents: [String] = []
+        var threwFailed = false
+        do {
+            _ = try await service.moveFrame(
+                pid: 790,
+                target: target,
+                tile: .right,
+                workArea: workArea,
+                alignmentArea: workArea,
+                readEnhancedUI: { _ in true },
+                writeEnhancedUI: { value, _ in
+                    failureEvents.append("enhanced:\(value)")
+                    return true
+                },
+                writeFrame: { _ in
+                    failureEvents.append("write")
+                    return widerActual
+                },
+                reposition: { _ in
+                    failureEvents.append("reposition")
+                },
+                currentFrame: {
+                    failureEvents.append("frame")
+                    return CGRect(x: 0, y: workArea.minY, width: widerActual.width, height: widerActual.height)
+                }
+            )
+        } catch WindowProblem.failed {
+            threwFailed = true
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+        #expect(threwFailed)
+        #expect(failureEvents == ["enhanced:false", "write", "reposition", "frame", "enhanced:true"])
     }
 
     @Test func standardWindowSubroleFilteringAndValidation() {
@@ -207,6 +304,7 @@ struct AXRobustnessTests {
         #expect(!WindowService.matchesValidatedFrame(CGRect(x: 100, y: 197, width: 800, height: 600), expected: expected))
         #expect(!WindowService.matchesValidatedFrame(CGRect(x: 100, y: 200, width: 803, height: 600), expected: expected))
         #expect(!WindowService.matchesValidatedFrame(CGRect(x: 100, y: 200, width: 800, height: 597.5), expected: expected))
+        #expect(!WindowService.matchesValidatedFrame(nil, expected: expected))
     }
 
     @Test func allowPointerDragIsRestrictedToAppDragQuirks() async {
@@ -236,27 +334,45 @@ struct AXRobustnessTests {
         }
     }
 
-    @Test @MainActor func placementControllerCachesDisplaysUntilScreenChanged() {
-        var calls = 0
-        var available: [Display] = []
-        let controller = PlacementController(templates: Templates()) {
-            calls += 1
-            return available
+    @Test @MainActor func displayCurrentCachesMetadataWhileKeepingLiveGeometryFresh() {
+        Display.invalidateMetadataCache()
+        defer { Display.invalidateMetadataCache() }
+
+        let syntheticID: CGDirectDisplayID = 999_001
+        var providerCalls = 0
+        let provider: (CGDirectDisplayID) -> Display.Metadata = { id in
+            providerCalls += 1
+            return Display.Metadata(key: "uuid-\(id)", model: "1-2-3")
         }
 
-        // Empty results are not cached.
-        #expect(controller.currentDisplays().isEmpty)
-        #expect(controller.currentDisplays().isEmpty)
-        #expect(calls == 2)
+        let dockHidden = Display.ScreenSnapshot(
+            id: syntheticID,
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            visible: CGRect(x: 0, y: 0, width: 1440, height: 875),
+            name: "Main"
+        )
+        let first = Display.current(screens: [dockHidden], metadataProvider: provider)
+        #expect(providerCalls == 1)
+        #expect(first.first?.key == "uuid-999001")
+        #expect(first.first?.workArea == CGRect(x: 0, y: 25, width: 1440, height: 875))
 
-        available = [primary]
-        #expect(controller.currentDisplays() == [primary])
-        #expect(controller.currentDisplays() == [primary])
-        #expect(calls == 3)
+        let dockShown = Display.ScreenSnapshot(
+            id: syntheticID,
+            frame: CGRect(x: 0, y: 0, width: 1440, height: 1000),
+            visible: CGRect(x: 0, y: 64, width: 1440, height: 911),
+            name: "Main"
+        )
+        let second = Display.current(screens: [dockShown], metadataProvider: provider)
+        #expect(providerCalls == 1)
+        #expect(second.first?.key == "uuid-999001")
+        #expect(second.first?.primaryTop == 1000)
+        #expect(second.first?.visible == dockShown.visible)
+        #expect(second.first?.workArea == CGRect(x: 0, y: 25, width: 1440, height: 911))
 
-        controller.screenChanged()
-        #expect(controller.currentDisplays() == [primary])
-        #expect(calls == 4)
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        let third = Display.current(screens: [dockShown], metadataProvider: provider)
+        #expect(providerCalls == 2)
+        #expect(third.first?.key == "uuid-999001")
     }
 
     @Test @MainActor func onboardingWindowTitleTracksLocale() {

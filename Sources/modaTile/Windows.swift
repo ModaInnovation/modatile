@@ -132,11 +132,12 @@ actor WindowService {
     private let system = AXUIElementCreateSystemWide()
     private var isSerialBusy = false
     private var serialWaiters: [CheckedContinuation<Void, Never>] = []
+    private var enhancedUIDisableState: [pid_t: (depth: Int, shouldRestore: Bool)] = [:]
 
     init() { AXUIElementSetMessagingTimeout(system, 0.18) }
 
-    nonisolated static func matchesValidatedFrame(_ current: CGRect, expected: CGRect) -> Bool {
-        current.matches(expected, tolerance: validateFrameTolerance)
+    nonisolated static func matchesValidatedFrame(_ current: CGRect?, expected: CGRect) -> Bool {
+        current?.matches(expected, tolerance: validateFrameTolerance) == true
     }
 
     nonisolated static func isStandardWindow(role: String?, subrole: @autoclosure () -> String?) -> Bool {
@@ -186,18 +187,32 @@ actor WindowService {
         ) == .success
     }
 
-    // Electron/Chromium apps animate or drop AX frame writes when AXEnhancedUserInterface is enabled.
-    static func withEnhancedUIDisabled<T>(
+    // Runs inside WindowService's actor isolation with per-PID ref-counting so nested or concurrent scopes cannot clobber AXEnhancedUserInterface.
+    func withEnhancedUIDisabled<T>(
         for pid: pid_t,
         read: (pid_t) -> Bool = WindowService.readEnhancedUI,
         write: (Bool, pid_t) -> Bool = WindowService.writeEnhancedUI,
         _ operation: () async throws -> T
     ) async rethrows -> T {
         guard pid > 0 else { return try await operation() }
-        let wasEnhanced = read(pid)
-        let disabled = wasEnhanced && write(false, pid)
+        if var active = enhancedUIDisableState[pid] {
+            active.depth += 1
+            enhancedUIDisableState[pid] = active
+        } else {
+            let wasEnhanced = read(pid)
+            let disabled = wasEnhanced && write(false, pid)
+            enhancedUIDisableState[pid] = (depth: 1, shouldRestore: disabled)
+        }
         defer {
-            if disabled { _ = write(true, pid) }
+            if var active = enhancedUIDisableState[pid] {
+                active.depth -= 1
+                if active.depth == 0 {
+                    enhancedUIDisableState.removeValue(forKey: pid)
+                    if active.shouldRestore { _ = write(true, pid) }
+                } else {
+                    enhancedUIDisableState[pid] = active
+                }
+            }
         }
         return try await operation()
     }
@@ -304,7 +319,12 @@ actor WindowService {
         for element in windows {
             AXUIElementSetMessagingTimeout(element, 0.18)
         }
-        let axWindows = windows.filter { $0.attribute(kAXRoleAttribute) as? String == kAXWindowRole }
+        let axWindows = windows.filter {
+            Self.isStandardWindow(
+                role: $0.attribute(kAXRoleAttribute) as? String,
+                subrole: $0.attribute(kAXSubroleAttribute) as? String
+            )
+        }
         if let exact = axWindows.first(where: { AXWindowIdentifier.windowID(for: $0) == desktop.id }) {
             return exact
         }
@@ -364,7 +384,9 @@ actor WindowService {
 
     func suggestion(_ last: Placement?, for target: Snapshot, on display: Display, gap: CGFloat) async -> Tile? {
         guard let last, last.display.hasSameIdentity(as: display), last.before.window != target.window,
-              let tile = last.tile.pair, let current = last.before.window.element.frame,
+              let tile = last.tile.pair else { return nil }
+        AXUIElementSetMessagingTimeout(last.before.window.element, 0.18)
+        guard let current = last.before.window.element.frame,
               current.matches(last.after), tile.fits(beside: current, in: display.workArea, gap: gap),
               await isVisible(last.before.window, frame: current) else { return nil }
         let zone = tile.frame(in: display.workArea, gap: gap)
@@ -375,6 +397,7 @@ actor WindowService {
 
     func isVisible(_ window: WindowRef, frame: CGRect, id: CGWindowID? = nil) async -> Bool {
         // AX 写入响应会早于窗口服务器提交下一帧。仅在两边不同步时复查。
+        AXUIElementSetMessagingTimeout(window.element, 0.18)
         for attempt in 0...4 {
             if DesktopWindow.current().contains(where: { ($0.id == id || id == nil) && $0.matches(window, frame: frame) }) {
                 return true
@@ -386,36 +409,40 @@ actor WindowService {
     }
 
     private func write(_ element: AXUIElement, frame: CGRect) async -> CGRect? {
-        // 跨屏时先缩小以便移入小屏，再按目标屏幕约束重设尺寸。部分 App 会异步提交位置，
-        // 位置落地后最多补写一次尺寸，避免反复写入造成窗口二次移动卡顿。
         var pid: pid_t = 0
         _ = AXUIElementGetPid(element, &pid)
-        return await Self.withEnhancedUIDisabled(for: pid) {
-            AXUIElementSetMessagingTimeout(element, 0.18)
-            guard var actual = element.frame else { return nil }
-            func waitForFrame() async -> Bool {
-                try? await Task.sleep(for: .milliseconds(12))
-                guard let next = element.frame else { return false }
-                actual = next
-                return true
-            }
-            if !actual.size.matches(frame.size, tolerance: 1) {
-                guard element.resize(frame.size), await waitForFrame() else { return actual }
-            }
-            if !actual.origin.matches(frame.origin, tolerance: 1) {
-                guard element.position(frame.origin), await waitForFrame() else { return actual }
-            }
-            if !actual.size.matches(frame.size, tolerance: 1) {
-                guard element.resize(frame.size), await waitForFrame() else { return actual }
-            }
-            if !actual.origin.matches(frame.origin, tolerance: 1) {
-                guard element.position(frame.origin), await waitForFrame() else { return actual }
-            }
-            if !actual.size.matches(frame.size, tolerance: 1) {
-                guard element.resize(frame.size), await waitForFrame() else { return actual }
-            }
-            return actual
+        return await withEnhancedUIDisabled(for: pid) {
+            await writeUnwrapped(element, frame: frame)
         }
+    }
+
+    private func writeUnwrapped(_ element: AXUIElement, frame: CGRect) async -> CGRect? {
+        // 跨屏时先缩小以便移入小屏，再按目标屏幕约束重设尺寸。部分 App 会异步提交位置，
+        // 位置落地后最多补写一次尺寸，避免反复写入造成窗口二次移动卡顿。
+        AXUIElementSetMessagingTimeout(element, 0.18)
+        guard var actual = element.frame else { return nil }
+        func waitForFrame() async -> Bool {
+            try? await Task.sleep(for: .milliseconds(12))
+            guard let next = element.frame else { return false }
+            actual = next
+            return true
+        }
+        if !actual.size.matches(frame.size, tolerance: 1) {
+            guard element.resize(frame.size), await waitForFrame() else { return actual }
+        }
+        if !actual.origin.matches(frame.origin, tolerance: 1) {
+            guard element.position(frame.origin), await waitForFrame() else { return actual }
+        }
+        if !actual.size.matches(frame.size, tolerance: 1) {
+            guard element.resize(frame.size), await waitForFrame() else { return actual }
+        }
+        if !actual.origin.matches(frame.origin, tolerance: 1) {
+            guard element.position(frame.origin), await waitForFrame() else { return actual }
+        }
+        if !actual.size.matches(frame.size, tolerance: 1) {
+            guard element.resize(frame.size), await waitForFrame() else { return actual }
+        }
+        return actual
     }
 
     func restore(_ original: Snapshot, ifUnchanged expected: CGRect? = nil) async throws {
@@ -435,19 +462,46 @@ actor WindowService {
         }
     }
 
+    func moveFrame(
+        pid: pid_t,
+        target: CGRect,
+        tile: Tile,
+        workArea: CGRect,
+        alignmentArea: CGRect,
+        readEnhancedUI: (pid_t) -> Bool = WindowService.readEnhancedUI,
+        writeEnhancedUI: (Bool, pid_t) -> Bool = WindowService.writeEnhancedUI,
+        writeFrame: (CGRect) async -> CGRect?,
+        reposition: (CGPoint) -> Void,
+        currentFrame: () -> CGRect?
+    ) async throws -> CGRect {
+        try await withEnhancedUIDisabled(for: pid, read: readEnhancedUI, write: writeEnhancedUI) {
+            guard var actual = await writeFrame(target) else { throw WindowProblem.failed }
+            if !actual.matches(target, tolerance: 0) {
+                // 终端常按字符对齐，部分 App 还限制最小宽度。优先保留用户选中的边。
+                let origin = Self.alignedOrigin(size: actual.size, target: target, tile: tile, area: alignmentArea)
+                reposition(origin)
+                guard let adjusted = currentFrame(), abs(adjusted.minX - origin.x) <= 3,
+                      abs(adjusted.minY - origin.y) <= 3, workArea.intersects(adjusted) else {
+                    throw WindowProblem.failed
+                }
+                actual = adjusted
+            }
+            return actual
+        }
+    }
+
     private func move(_ snapshot: Snapshot, to target: CGRect, tile: Tile, display: Display, within area: CGRect? = nil) async throws -> Placement {
         let element = snapshot.window.element
-        guard var actual = await write(element, frame: target) else { throw WindowProblem.failed }
-        if !actual.matches(target, tolerance: 0) {
-            // 终端常按字符对齐，部分 App 还限制最小宽度。优先保留用户选中的边。
-            let origin = Self.alignedOrigin(size: actual.size, target: target, tile: tile, area: area ?? display.workArea)
-            element.position(origin)
-            guard let adjusted = element.frame, abs(adjusted.minX - origin.x) <= 3,
-                  abs(adjusted.minY - origin.y) <= 3, display.workArea.intersects(adjusted) else {
-                throw WindowProblem.failed
-            }
-            actual = adjusted
-        }
+        let actual = try await moveFrame(
+            pid: snapshot.window.pid,
+            target: target,
+            tile: tile,
+            workArea: display.workArea,
+            alignmentArea: area ?? display.workArea,
+            writeFrame: { await self.writeUnwrapped(element, frame: $0) },
+            reposition: { element.position($0) },
+            currentFrame: { element.frame }
+        )
         record(snapshot, target: target, actual: actual)
         return Placement(before: snapshot, after: actual, display: display, tile: tile, desktopID: snapshot.desktopID)
     }
@@ -484,8 +538,9 @@ actor WindowService {
     private func placeUnlocked(_ snapshot: Snapshot, tile: Tile, display: Display, gap: CGFloat,
                                pairedWith previous: Placement?, afterDrag: Bool = false, smartFit: Bool = false) async throws -> PlaceOutcome {
         try check(snapshot.window.element)
-        guard afterDrag || snapshot.window.element.frame?.matches(snapshot.frame) == true else { throw WindowProblem.changed }
+        guard afterDrag || Self.matchesValidatedFrame(snapshot.window.element.frame, expected: snapshot.frame) else { throw WindowProblem.changed }
         if !afterDrag, snapshot.desktopID != nil { try await validate(snapshot) }
+        if let previous { AXUIElementSetMessagingTimeout(previous.before.window.element, 0.18) }
         // 若已知最小尺寸会导致与相邻窗口冲突，Smart Fit 模式下直接按可用空间落位，避免先移动再弹回。
         if smartFit, let previous, previous.display.hasSameIdentity(as: display), previous.tile.pair == tile,
            previous.before.window != snapshot.window, let occupied = previous.before.window.element.frame,
@@ -506,6 +561,7 @@ actor WindowService {
         let target = tile.frame(in: display.workArea, gap: gap)
         do {
             let result = try await move(snapshot, to: target, tile: tile, display: display)
+            if let previous { AXUIElementSetMessagingTimeout(previous.before.window.element, 0.18) }
             if let previous, previous.display.hasSameIdentity(as: display), previous.tile.pair == tile,
                previous.before.window != snapshot.window, let occupied = previous.before.window.element.frame,
                occupied.matches(previous.after), !tile.preservesGap(between: result.after, and: occupied, gap: gap),
@@ -538,7 +594,7 @@ actor WindowService {
     func placeDirect(_ snapshot: Snapshot, tile: Tile, display: Display, gap: CGFloat, afterDrag: Bool = false) async throws -> Placement {
         try await serialize {
             try check(snapshot.window.element)
-            guard afterDrag || snapshot.window.element.frame?.matches(snapshot.frame) == true else { throw WindowProblem.changed }
+            guard afterDrag || Self.matchesValidatedFrame(snapshot.window.element.frame, expected: snapshot.frame) else { throw WindowProblem.changed }
             if !afterDrag, snapshot.desktopID != nil { try await validate(snapshot) }
             let target = tile.frame(in: display.workArea, gap: gap)
             let result = try await move(snapshot, to: target, tile: tile, display: display)
@@ -582,8 +638,8 @@ actor WindowService {
             var b = try await move(second, to: split.second, tile: pair, display: request.display)
             b.desktopID = secondID
             secondResult = b
-            guard first.window.element.frame?.matches(a.after) == true,
-                  second.window.element.frame?.matches(b.after) == true else { throw WindowProblem.changed }
+            guard Self.matchesValidatedFrame(first.window.element.frame, expected: a.after),
+                  Self.matchesValidatedFrame(second.window.element.frame, expected: b.after) else { throw WindowProblem.changed }
             guard split.accepts(a.after, b.after, in: request.display.workArea, gap: request.gap) else {
                 let revised = try adjustment(first, second, tile: split.tile, display: request.display, gap: request.gap)
                 guard revised.split != split else { throw WindowProblem.overlap }
@@ -654,7 +710,9 @@ actor WindowService {
                 }
                 guard allowedArea.contains(result.after) else { throw WindowProblem.overlap }
             }
-            for item in completed where item.before.window.element.frame != item.after { throw WindowProblem.changed }
+            for item in completed where !Self.matchesValidatedFrame(item.before.window.element.frame, expected: item.after) {
+                throw WindowProblem.changed
+            }
             if let anchor { try await validate(anchor.current) }
             return await identify(completed)
         } catch {

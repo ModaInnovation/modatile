@@ -297,7 +297,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             for (index, delay) in delays.enumerated() {
                 if index > 0 { try? await Task.sleep(for: delay) }
                 guard !Task.isCancelled, let self else { return }
-                if index > 0 { self.placement.invalidateDisplayCache() }
+                if index > 0 { Display.invalidateMetadataCache() }
                 self.screens = Display.current()
                 self.syncDiagnosticSnapshot()
             }
@@ -312,7 +312,10 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
 
     func windowDidChangeScreen(_ notification: Notification) { screens = Display.current() }
-    @objc private func spaceChanged() { placement.cancel() }
+    @objc private func spaceChanged() {
+        screens = Display.current()
+        placement.cancel()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         displayRefreshTask?.cancel()

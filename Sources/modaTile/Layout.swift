@@ -182,19 +182,88 @@ struct Display: Equatable {
         return movedFrame(axFrame, from: screen, to: screen, gap: gap)
     }
 
-    @MainActor static func current() -> [Display] {
-        let screens = NSScreen.screens
-        guard let top = screens.first?.frame.maxY else { return [] }
-        return screens.compactMap { screen in
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 else { return nil }
-            var display = Display(id: number, frame: screen.frame, visible: screen.visibleFrame, primaryTop: top)
-            if let uuid = CGDisplayCreateUUIDFromDisplayID(number)?.takeRetainedValue() {
-                display.key = CFUUIDCreateString(nil, uuid) as String
+    struct Metadata: Equatable {
+        let key: String
+        let model: String
+    }
+
+    struct ScreenSnapshot {
+        let id: CGDirectDisplayID
+        let frame: CGRect
+        let visible: CGRect
+        let name: String
+    }
+
+    @MainActor private static var metadataCache: [CGDirectDisplayID: Metadata] = [:]
+    @MainActor private static var isObservingScreenParameters = false
+
+    @MainActor static func invalidateMetadataCache() {
+        metadataCache.removeAll()
+    }
+
+    @MainActor private static func ensureScreenParametersObserver() {
+        guard !isObservingScreenParameters else { return }
+        isObservingScreenParameters = true
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { Display.invalidateMetadataCache() }
+            } else {
+                Task { @MainActor in Display.invalidateMetadataCache() }
             }
-            display.model = "\(CGDisplayIsBuiltin(number))-\(CGDisplayVendorNumber(number))-\(CGDisplayModelNumber(number))"
-            display.name = screen.localizedName
-            return display
         }
+    }
+
+    @MainActor private static func lookupMetadata(for id: CGDirectDisplayID) -> Metadata {
+        var key = ""
+        if let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() {
+            key = CFUUIDCreateString(nil, uuid) as String
+        }
+        let model = "\(CGDisplayIsBuiltin(id))-\(CGDisplayVendorNumber(id))-\(CGDisplayModelNumber(id))"
+        return Metadata(key: key, model: model)
+    }
+
+    @MainActor static func current(
+        screens: [ScreenSnapshot],
+        metadataProvider: @MainActor (CGDirectDisplayID) -> Metadata = Display.lookupMetadata
+    ) -> [Display] {
+        ensureScreenParametersObserver()
+        guard let top = screens.first?.frame.maxY else { return [] }
+        return screens.map { screen in
+            let metadata: Metadata
+            if let cached = metadataCache[screen.id] {
+                metadata = cached
+            } else {
+                let resolved = metadataProvider(screen.id)
+                metadataCache[screen.id] = resolved
+                metadata = resolved
+            }
+            return Display(
+                id: screen.id,
+                frame: screen.frame,
+                visible: screen.visible,
+                primaryTop: top,
+                key: metadata.key,
+                model: metadata.model,
+                name: screen.name
+            )
+        }
+    }
+
+    @MainActor static func current() -> [Display] {
+        let snapshots: [ScreenSnapshot] = NSScreen.screens.compactMap { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 else { return nil }
+            return ScreenSnapshot(
+                id: number,
+                frame: screen.frame,
+                visible: screen.visibleFrame,
+                name: screen.localizedName
+            )
+        }
+        return current(screens: snapshots)
     }
 
     func panelFrame(near point: CGPoint, size: CGSize) -> CGRect {
