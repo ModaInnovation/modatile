@@ -361,13 +361,80 @@ actor WindowService {
         return snapshot
     }
 
+    nonisolated static func frontDesktopWindow(at point: CGPoint, in desktop: [DesktopWindow]) -> DesktopWindow? {
+        desktop.first { $0.frame.contains(point) }
+    }
+
+    nonisolated static func matchingAXWindow<Window>(
+        in windows: [Window],
+        desktop: DesktopWindow,
+        id: (Window) -> CGWindowID?,
+        frame: (Window) -> CGRect?,
+        tolerance: CGFloat = 4
+    ) -> Window? {
+        if let exact = windows.first(where: { id($0) == desktop.id }) {
+            return exact
+        }
+        return windows.first { frame($0)?.matches(desktop.frame, tolerance: tolerance) == true }
+    }
+
+    nonisolated static func desktopID(
+        for snapshot: Snapshot,
+        at point: CGPoint,
+        in desktop: [DesktopWindow],
+        resolver: AXWindowIdentifier.Resolver? = AXWindowIdentifier.defaultResolver
+    ) -> CGWindowID? {
+        if let id = desktop.resolveID(for: snapshot.window, frame: snapshot.frame, resolver: resolver) {
+            return id
+        }
+        guard let top = frontDesktopWindow(at: point, in: desktop),
+              top.matches(snapshot.window, frame: snapshot.frame) else { return nil }
+        return top.id
+    }
+
+    nonisolated static func pointerTravelAllowsMovementCheck(
+        from start: DragOrigin,
+        pointer: CGPoint,
+        allowPointerDrag: Bool
+    ) -> Bool {
+        (start.onTitleBar || allowPointerDrag)
+            && hypot(pointer.x - start.point.x, pointer.y - start.point.y) >= 3
+    }
+
+    nonisolated static func confirmsMovement(
+        from start: DragOrigin,
+        currentFrame: CGRect?,
+        pointer: CGPoint,
+        allowPointerDrag: Bool
+    ) -> Bool {
+        guard pointerTravelAllowsMovementCheck(from: start, pointer: pointer, allowPointerDrag: allowPointerDrag) else {
+            return false
+        }
+        if let currentFrame, start.moved(to: currentFrame, pointer: pointer) {
+            return true
+        }
+        // 微信等自绘标题栏会延迟更新 AXPosition。起点已经命中标题栏时，按指针移动确认拖动。
+        guard allowPointerDrag else { return false }
+        return currentFrame != nil
+    }
+
+    nonisolated static func shouldSkipRedundantMovementProbe(
+        lastFrame: CGRect?,
+        currentFrame: CGRect?,
+        allowPointerDrag: Bool
+    ) -> Bool {
+        guard !allowPointerDrag, let lastFrame, let currentFrame else { return false }
+        return lastFrame == currentFrame
+    }
+
     func underPointer(_ point: CGPoint, titleBarOnly: Bool = true) -> Snapshot? {
+        let desktop = DesktopWindow.current()
         let root: AXUIElement
         switch AccessibilityAccess.current() {
         case .basic: return nil
         case .full: root = system
         case .limited:
-            guard let front = DesktopWindow.current().first(where: { $0.frame.contains(point) }),
+            guard let front = Self.frontDesktopWindow(at: point, in: desktop),
                   let app = NSRunningApplication(processIdentifier: front.pid),
                   AccessibilityAccess.limited.permits(app.bundleIdentifier) else { return nil }
             root = AXUIElementCreateApplication(front.pid)
@@ -383,7 +450,7 @@ actor WindowService {
             windowForHit: { element in
                 element.child(kAXWindowAttribute)
             },
-            fallback: { windowMatchingDesktopFrame(at: point) }
+            fallback: { windowMatchingDesktopFrame(at: point, desktop: desktop) }
         )
         guard let window else { return nil }
         let pid = window.processIdentifier
@@ -401,18 +468,15 @@ actor WindowService {
                           point: point
                       )) else { return nil }
         var snapshot = Snapshot(window: WindowRef(element: window), frame: frame)
-        let visible = DesktopWindow.current()
-        snapshot.desktopID = visible.resolveID(for: snapshot.window, frame: frame)
-        if snapshot.desktopID == nil, let top = visible.first(where: { $0.frame.contains(point) }),
-           top.matches(snapshot.window, frame: frame) { snapshot.desktopID = top.id }
+        snapshot.desktopID = Self.desktopID(for: snapshot, at: point, in: desktop)
         return snapshot
     }
 
-    private func windowMatchingDesktopFrame(at point: CGPoint) -> AXUIElement? {
-        guard let desktop = DesktopWindow.current().first(where: { $0.frame.contains(point) }),
-              let app = NSRunningApplication(processIdentifier: desktop.pid),
+    private func windowMatchingDesktopFrame(at point: CGPoint, desktop: [DesktopWindow]) -> AXUIElement? {
+        guard let target = Self.frontDesktopWindow(at: point, in: desktop),
+              let app = NSRunningApplication(processIdentifier: target.pid),
               AccessibilityAccess.current().permits(app.bundleIdentifier) else { return nil }
-        let application = AXUIElementCreateApplication(desktop.pid)
+        let application = AXUIElementCreateApplication(target.pid)
         guard let windows = application.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return nil }
         let axWindows = windows.filter {
             Self.isStandardWindow(
@@ -420,24 +484,63 @@ actor WindowService {
                 subrole: $0.attribute(kAXSubroleAttribute) as? String
             )
         }
-        if let exact = axWindows.first(where: { AXWindowIdentifier.windowID(for: $0) == desktop.id }) {
-            return exact
-        }
-        return axWindows.first { $0.frame?.matches(desktop.frame, tolerance: 4) == true }
+        return Self.matchingAXWindow(
+            in: axWindows,
+            desktop: target,
+            id: { AXWindowIdentifier.windowID(for: $0) },
+            frame: { $0.frame }
+        )
     }
 
-    func isMoving(_ window: WindowRef, from start: DragOrigin, pointer: CGPoint,
-                  allowPointerDrag: Bool = false) throws -> Bool {
-        guard (start.onTitleBar || allowPointerDrag),
-              hypot(pointer.x - start.point.x, pointer.y - start.point.y) >= 3 else { return false }
-        if let frame = window.element.frame, start.moved(to: frame, pointer: pointer) {
-            try check(window.element)
-            return true
+    struct MovementProbe: Equatable {
+        var frame: CGRect?
+        var skipped: Bool
+        var moving: Bool
+    }
+
+    func probeMovement(
+        _ window: WindowRef,
+        from start: DragOrigin,
+        pointer: CGPoint,
+        allowPointerDrag: Bool = false,
+        lastFrame: CGRect?
+    ) -> MovementProbe {
+        let frame = window.element.frame
+        if Self.shouldSkipRedundantMovementProbe(
+            lastFrame: lastFrame,
+            currentFrame: frame,
+            allowPointerDrag: allowPointerDrag
+        ) {
+            return MovementProbe(frame: frame, skipped: true, moving: false)
         }
-        // 微信等自绘标题栏会延迟更新 AXPosition。起点已经命中标题栏时，按指针移动确认拖动。
-        guard allowPointerDrag else { return false }
+        return MovementProbe(
+            frame: frame,
+            skipped: false,
+            moving: Self.confirmsMovement(
+                from: start,
+                currentFrame: frame,
+                pointer: pointer,
+                allowPointerDrag: allowPointerDrag
+            )
+        )
+    }
+
+    func isMoving(
+        _ window: WindowRef,
+        from start: DragOrigin,
+        pointer: CGPoint,
+        allowPointerDrag: Bool = false
+    ) -> Bool {
+        Self.confirmsMovement(
+            from: start,
+            currentFrame: window.element.frame,
+            pointer: pointer,
+            allowPointerDrag: allowPointerDrag
+        )
+    }
+
+    func confirmEngage(_ window: WindowRef) throws {
         try check(window.element)
-        return window.element.frame != nil
     }
 
     func pointerHitUnavailable(at point: CGPoint) -> Bool {
