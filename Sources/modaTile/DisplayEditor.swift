@@ -4,8 +4,16 @@ import SwiftUI
 
 struct LayoutPreferences: View {
     private enum CustomTab: CaseIterable, Hashable { case templates, workspaces, displays }
-    @ObservedObject var app: TileController
+    let app: TileController
+    @ObservedObject var settings: TileSettingsState
+    @ObservedObject var screens: TileScreenState
     @ViewState private var tab: CustomTab = .templates
+
+    init(app: TileController) {
+        self.app = app
+        self.settings = app.settingsState
+        self.screens = app.screenState
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -20,7 +28,7 @@ struct LayoutPreferences: View {
             ModaSettingsCard(paddingHorizontal: 14, paddingVertical: 14) {
                 switch tab {
                 case .templates:
-                    TemplateEditor(library: app.templates, area: app.editorArea, gap: CGFloat(app.gap))
+                    TemplateEditor(library: app.templates, area: app.editorArea, gap: CGFloat(settings.gap))
                 case .workspaces:
                     WorkspaceProfileEditor(
                         store: app.workspaces,
@@ -28,7 +36,7 @@ struct LayoutPreferences: View {
                         onApply: { app.applyProfile($0) }
                     )
                 case .displays:
-                    DisplayEditor(library: app.templates, screens: app.screens, gap: CGFloat(app.gap))
+                    DisplayEditor(library: app.templates, screens: screens.screens, gap: CGFloat(settings.gap))
                 }
             }
         }
