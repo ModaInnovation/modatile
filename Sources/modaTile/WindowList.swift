@@ -109,7 +109,6 @@ struct WindowList: Sendable {
 
 extension WindowService {
     private func candidate(_ snapshot: Snapshot) -> Candidate {
-        AXUIElementSetMessagingTimeout(snapshot.window.element, 0.18)
         let title = snapshot.window.element.attribute(kAXTitleAttribute) as? String ?? ""
         return Candidate(snapshot: snapshot, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                          minimum: minimum(snapshot))
@@ -123,13 +122,11 @@ extension WindowService {
               access.permits(running.bundleIdentifier),
               !(running.bundleIdentifier.flatMap(WorkspaceStore.normalizeBundleID).map(excludedBundleIDs.contains) ?? false) else { return [] }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.09)
-        guard let windows = app.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return [] }
+        guard let windows = app.attribute(kAXWindowsAttribute, timeout: AXAttributeBatch.scanMessagingTimeout) as? [AXUIElement] else { return [] }
         return try windows.compactMap { element in
             try Task.checkCancellation()
             let ref = WindowRef(element: element)
             guard main.map({ ref != $0 }) ?? true else { return nil }
-            AXUIElementSetMessagingTimeout(element, 0.18)
             guard Self.isStandardWindow(role: element.attribute(kAXRoleAttribute) as? String,
                                         subrole: element.attribute(kAXSubroleAttribute) as? String),
                   let frame = element.frame,
@@ -188,17 +185,17 @@ extension WindowService {
         guard let main = placements.first else { return false }
         let window = main.before.window
         let app = AXUIElementCreateApplication(window.pid)
-        AXUIElementSetMessagingTimeout(app, 0.18)
+        app.applyMessagingTimeout()
         for other in placements.dropFirst().reversed() {
-            AXUIElementSetMessagingTimeout(other.before.window.element, 0.18)
+            other.before.window.element.applyMessagingTimeout()
             AXUIElementPerformAction(other.before.window.element, kAXRaiseAction as CFString)
         }
         return focus(window, in: app)
     }
 
     func focus(_ window: WindowRef, in app: AXUIElement) -> Bool {
-        AXUIElementSetMessagingTimeout(app, 0.18)
-        AXUIElementSetMessagingTimeout(window.element, 0.18)
+        app.applyMessagingTimeout()
+        window.element.applyMessagingTimeout()
         let raised = AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
         if app.child(kAXFocusedWindowAttribute).map({ CFEqual($0, window.element) }) != true {
             AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)

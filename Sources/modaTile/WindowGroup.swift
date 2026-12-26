@@ -203,7 +203,6 @@ extension WindowService {
         let window = member.before.window
         guard let app = NSRunningApplication(processIdentifier: window.pid), !app.isTerminated else { return .unavailable }
         guard AccessibilityAccess.current().permits(app.bundleIdentifier) else { return .permission }
-        AXUIElementSetMessagingTimeout(window.element, 0.18)
         if app.isHidden || window.element.attribute(kAXMinimizedAttribute) as? Bool == true { return .minimized }
         guard (try? check(window.element)) != nil, let frame = window.element.frame else { return .unavailable }
         guard let id = member.desktopID else { return .identity }
@@ -239,7 +238,7 @@ extension WindowService {
         try Task.checkCancellation()
         if let failure = mainIssue() { return RecallResult(mainFailure: failure) }
         let app = AXUIElementCreateApplication(window.pid)
-        AXUIElementSetMessagingTimeout(app, 0.18)
+        app.applyMessagingTimeout()
         // NSWorkspace 的前台应用缓存可能晚于辅助功能服务更新。
         func isFrontmost() -> Bool {
             if let active = app.attribute(kAXFrontmostAttribute) as? Bool { return active }
@@ -251,6 +250,7 @@ extension WindowService {
             guard focus(window, in: app) else { return RecallResult(mainFailure: mainIssue() ?? .focus) }
             if let failure = mainIssue() { return RecallResult(mainFailure: failure) }
             try Task.checkCancellation()
+            app.applyMessagingTimeout()
             AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
             for _ in 0..<10 {
                 if isFrontmost() { break }
@@ -267,6 +267,7 @@ extension WindowService {
                 continue
             }
             try Task.checkCancellation()
+            member.before.window.element.applyMessagingTimeout()
             if AXUIElementPerformAction(member.before.window.element, kAXRaiseAction as CFString) == .success {
                 result.returned += 1
             } else {

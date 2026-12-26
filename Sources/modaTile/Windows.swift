@@ -51,14 +51,80 @@ enum WindowProblem: LocalizedError {
     }
 }
 
+enum AXAttributeBatch {
+    static let messagingTimeout: Float = 0.18
+    static let scanMessagingTimeout: Float = 0.09
+
+    static let checkAttributes = [
+        "AXFullScreen",
+        kAXRoleAttribute,
+        kAXSubroleAttribute,
+        kAXMinimizedAttribute,
+        kAXModalAttribute,
+    ]
+
+    static let frameAttributes = [
+        kAXPositionAttribute,
+        kAXSizeAttribute,
+    ]
+
+    // CopyMultiple 在 options = 0 时会把失败项写成 AXError 或 CFNull；单属性读取失败则直接视为缺失。
+    static func sanitizedValue(_ raw: CFTypeRef?) -> CFTypeRef? {
+        guard let raw else { return nil }
+        let typeID = CFGetTypeID(raw)
+        if typeID == CFNullGetTypeID() { return nil }
+        if typeID == AXValueGetTypeID() {
+            let boxed = raw as! AXValue
+            if AXValueGetType(boxed) == .axError { return nil }
+        }
+        return raw
+    }
+
+    static func values(from array: [AnyObject], keys: [String]) -> [String: CFTypeRef] {
+        var result: [String: CFTypeRef] = [:]
+        result.reserveCapacity(keys.count)
+        for (index, key) in keys.enumerated() where index < array.count {
+            if let value = sanitizedValue(array[index] as CFTypeRef) {
+                result[key] = value
+            }
+        }
+        return result
+    }
+
+    static func axValue<T>(_ raw: CFTypeRef?, type: AXValueType, into result: inout T) -> Bool {
+        guard let item = sanitizedValue(raw), CFGetTypeID(item) == AXValueGetTypeID() else { return false }
+        let value = item as! AXValue
+        guard AXValueGetType(value) == type else { return false }
+        return withUnsafeMutablePointer(to: &result) { AXValueGetValue(value, type, $0) }
+    }
+
+    static func frame(position: CFTypeRef?, size: CFTypeRef?) -> CGRect? {
+        var point = CGPoint.zero
+        var dimensions = CGSize.zero
+        guard axValue(position, type: .cgPoint, into: &point),
+              axValue(size, type: .cgSize, into: &dimensions),
+              dimensions.width > 0, dimensions.height > 0,
+              point.x.isFinite, point.y.isFinite, dimensions.width.isFinite, dimensions.height.isFinite else { return nil }
+        return CGRect(origin: point, size: dimensions)
+    }
+
+    static func frame(from values: [String: CFTypeRef]) -> CGRect? {
+        frame(position: values[kAXPositionAttribute], size: values[kAXSizeAttribute])
+    }
+
+    static func boolValue(_ raw: CFTypeRef?) -> Bool {
+        sanitizedValue(raw) as? Bool == true
+    }
+
+    static func stringValue(_ raw: CFTypeRef?) -> String? {
+        sanitizedValue(raw) as? String
+    }
+}
+
 // 写入由 WindowService 串行执行。保留元素身份，避免同一个 App 的多个窗口互相替代。
 struct WindowRef: @unchecked Sendable, Equatable {
     let element: AXUIElement
-    var pid: pid_t {
-        var value: pid_t = 0
-        AXUIElementGetPid(element, &value)
-        return value
-    }
+    var pid: pid_t { element.processIdentifier }
     static func == (lhs: Self, rhs: Self) -> Bool { CFEqual(lhs.element, rhs.element) }
 }
 
@@ -78,39 +144,60 @@ struct Placement: Sendable {
 }
 
 extension AXUIElement {
-    func attribute(_ key: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(self, key as CFString, &value) == .success else { return nil }
+    func applyMessagingTimeout(_ timeout: Float = AXAttributeBatch.messagingTimeout) {
+        AXUIElementSetMessagingTimeout(self, timeout)
+    }
+
+    var processIdentifier: pid_t {
+        applyMessagingTimeout()
+        var value: pid_t = 0
+        AXUIElementGetPid(self, &value)
         return value
     }
 
-    func child(_ key: String) -> AXUIElement? {
-        guard let item = attribute(key), CFGetTypeID(item) == AXUIElementGetTypeID() else { return nil }
+    func attribute(_ key: String, timeout: Float = AXAttributeBatch.messagingTimeout) -> CFTypeRef? {
+        applyMessagingTimeout(timeout)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(self, key as CFString, &value) == .success else { return nil }
+        return AXAttributeBatch.sanitizedValue(value)
+    }
+
+    func copyAttributes(_ keys: [String], timeout: Float = AXAttributeBatch.messagingTimeout) -> [String: CFTypeRef] {
+        applyMessagingTimeout(timeout)
+        guard !keys.isEmpty else { return [:] }
+        var values: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            self,
+            keys as CFArray,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &values
+        )
+        guard status == .success, let array = values as? [AnyObject], array.count == keys.count else { return [:] }
+        return AXAttributeBatch.values(from: array, keys: keys)
+    }
+
+    func child(_ key: String, timeout: Float = AXAttributeBatch.messagingTimeout) -> AXUIElement? {
+        guard let item = attribute(key, timeout: timeout), CFGetTypeID(item) == AXUIElementGetTypeID() else { return nil }
         return (item as! AXUIElement)
     }
 
-    func canWrite(_ key: String) -> Bool {
+    func canWrite(_ key: String, timeout: Float = AXAttributeBatch.messagingTimeout) -> Bool {
+        applyMessagingTimeout(timeout)
         var result = DarwinBoolean(false)
         return AXUIElementIsAttributeSettable(self, key as CFString, &result) == .success && result.boolValue
     }
 
     func read<T>(_ key: String, type: AXValueType, into result: inout T) -> Bool {
-        guard let item = attribute(key), CFGetTypeID(item) == AXValueGetTypeID() else { return false }
-        let value = item as! AXValue
-        return withUnsafeMutablePointer(to: &result) { AXValueGetValue(value, type, $0) }
+        AXAttributeBatch.axValue(attribute(key), type: type, into: &result)
     }
 
     var frame: CGRect? {
-        var point = CGPoint.zero
-        var size = CGSize.zero
-        guard read(kAXPositionAttribute, type: .cgPoint, into: &point),
-              read(kAXSizeAttribute, type: .cgSize, into: &size), size.width > 0, size.height > 0,
-              point.x.isFinite, point.y.isFinite, size.width.isFinite, size.height.isFinite else { return nil }
-        return CGRect(origin: point, size: size)
+        AXAttributeBatch.frame(from: copyAttributes(AXAttributeBatch.frameAttributes))
     }
 
     @discardableResult
     func position(_ point: CGPoint) -> Bool {
+        applyMessagingTimeout()
         var value = point
         guard let data = AXValueCreate(.cgPoint, &value) else { return false }
         return AXUIElementSetAttributeValue(self, kAXPositionAttribute as CFString, data) == .success
@@ -118,6 +205,7 @@ extension AXUIElement {
 
     @discardableResult
     func resize(_ size: CGSize) -> Bool {
+        applyMessagingTimeout()
         var value = size
         guard let data = AXValueCreate(.cgSize, &value) else { return false }
         return AXUIElementSetAttributeValue(self, kAXSizeAttribute as CFString, data) == .success
@@ -134,7 +222,7 @@ actor WindowService {
     private var serialWaiters: [CheckedContinuation<Void, Never>] = []
     private var enhancedUIDisableState: [pid_t: (depth: Int, shouldRestore: Bool)] = [:]
 
-    init() { AXUIElementSetMessagingTimeout(system, 0.18) }
+    init() { system.applyMessagingTimeout() }
 
     nonisolated static func matchesValidatedFrame(_ current: CGRect?, expected: CGRect) -> Bool {
         current?.matches(expected, tolerance: validateFrameTolerance) == true
@@ -172,14 +260,14 @@ actor WindowService {
     private static func readEnhancedUI(for pid: pid_t) -> Bool {
         guard pid > 0 else { return false }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.18)
+        app.applyMessagingTimeout()
         return app.attribute(enhancedUIAttribute) as? Bool == true
     }
 
     private static func writeEnhancedUI(_ enabled: Bool, for pid: pid_t) -> Bool {
         guard pid > 0 else { return false }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.18)
+        app.applyMessagingTimeout()
         return AXUIElementSetAttributeValue(
             app,
             enhancedUIAttribute as CFString,
@@ -234,14 +322,26 @@ actor WindowService {
         return try await operation()
     }
 
+    nonisolated static func validateBatchedWindowAttributes(
+        _ values: [String: CFTypeRef],
+        canMove: Bool,
+        canResize: Bool
+    ) throws {
+        try validateWindowAttributes(
+            fullScreen: AXAttributeBatch.boolValue(values["AXFullScreen"]),
+            role: AXAttributeBatch.stringValue(values[kAXRoleAttribute]),
+            subrole: AXAttributeBatch.stringValue(values[kAXSubroleAttribute]),
+            minimized: AXAttributeBatch.boolValue(values[kAXMinimizedAttribute]),
+            modal: AXAttributeBatch.boolValue(values[kAXModalAttribute]),
+            canMove: canMove,
+            canResize: canResize
+        )
+    }
+
     nonisolated func check(_ element: AXUIElement) throws {
-        AXUIElementSetMessagingTimeout(element, 0.18)
-        try Self.validateWindowAttributes(
-            fullScreen: element.attribute("AXFullScreen") as? Bool == true,
-            role: element.attribute(kAXRoleAttribute) as? String,
-            subrole: element.attribute(kAXSubroleAttribute) as? String,
-            minimized: element.attribute(kAXMinimizedAttribute) as? Bool == true,
-            modal: element.attribute(kAXModalAttribute) as? Bool == true,
+        let values = element.copyAttributes(AXAttributeBatch.checkAttributes)
+        try Self.validateBatchedWindowAttributes(
+            values,
             canMove: element.canWrite(kAXPositionAttribute),
             canResize: element.canWrite(kAXSizeAttribute)
         )
@@ -250,7 +350,7 @@ actor WindowService {
     func focused(pid: pid_t, bundleID: String?) throws -> Snapshot {
         guard AccessibilityAccess.current().permits(bundleID) else { throw WindowProblem.permission }
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.18)
+        app.applyMessagingTimeout()
         guard let window = app.child(kAXFocusedWindowAttribute) ?? app.child(kAXMainWindowAttribute) else {
             throw WindowProblem.unavailable
         }
@@ -271,24 +371,23 @@ actor WindowService {
                   let app = NSRunningApplication(processIdentifier: front.pid),
                   AccessibilityAccess.limited.permits(app.bundleIdentifier) else { return nil }
             root = AXUIElementCreateApplication(front.pid)
-            AXUIElementSetMessagingTimeout(root, 0.18)
+            root.applyMessagingTimeout()
         }
         var hit: AXUIElement?
+        root.applyMessagingTimeout()
         let status = AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit)
         let hitUnavailable = status != .success || hit == nil
         let window = Self.resolvePointerWindow(
             status: status,
             hit: hit,
             windowForHit: { element in
-                AXUIElementSetMessagingTimeout(element, 0.18)
-                return element.child(kAXWindowAttribute)
+                element.child(kAXWindowAttribute)
             },
             fallback: { windowMatchingDesktopFrame(at: point) }
         )
         guard let window else { return nil }
-        AXUIElementSetMessagingTimeout(window, 0.18)
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(window, &pid) == .success, pid != getpid(),
+        let pid = window.processIdentifier
+        guard pid != getpid(),
               Self.isStandardWindow(
                   role: window.attribute(kAXRoleAttribute) as? String,
                   subrole: window.attribute(kAXSubroleAttribute) as? String
@@ -314,11 +413,7 @@ actor WindowService {
               let app = NSRunningApplication(processIdentifier: desktop.pid),
               AccessibilityAccess.current().permits(app.bundleIdentifier) else { return nil }
         let application = AXUIElementCreateApplication(desktop.pid)
-        AXUIElementSetMessagingTimeout(application, 0.18)
         guard let windows = application.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return nil }
-        for element in windows {
-            AXUIElementSetMessagingTimeout(element, 0.18)
-        }
         let axWindows = windows.filter {
             Self.isStandardWindow(
                 role: $0.attribute(kAXRoleAttribute) as? String,
@@ -335,7 +430,6 @@ actor WindowService {
                   allowPointerDrag: Bool = false) throws -> Bool {
         guard (start.onTitleBar || allowPointerDrag),
               hypot(pointer.x - start.point.x, pointer.y - start.point.y) >= 3 else { return false }
-        AXUIElementSetMessagingTimeout(window.element, 0.18)
         if let frame = window.element.frame, start.moved(to: frame, pointer: pointer) {
             try check(window.element)
             return true
@@ -356,15 +450,15 @@ actor WindowService {
                   let app = NSRunningApplication(processIdentifier: front.pid),
                   AccessibilityAccess.limited.permits(app.bundleIdentifier) else { return false }
             root = AXUIElementCreateApplication(front.pid)
-            AXUIElementSetMessagingTimeout(root, 0.18)
+            root.applyMessagingTimeout()
         }
         var hit: AXUIElement?
+        root.applyMessagingTimeout()
         return AXUIElementCopyElementAtPosition(root, Float(point.x), Float(point.y), &hit) != .success || hit == nil
     }
 
     func frame(of window: WindowRef) -> CGRect? {
-        AXUIElementSetMessagingTimeout(window.element, 0.18)
-        return window.element.frame
+        window.element.frame
     }
 
     func minimum(_ snapshot: Snapshot) -> CGSize {
@@ -385,7 +479,6 @@ actor WindowService {
     func suggestion(_ last: Placement?, for target: Snapshot, on display: Display, gap: CGFloat) async -> Tile? {
         guard let last, last.display.hasSameIdentity(as: display), last.before.window != target.window,
               let tile = last.tile.pair else { return nil }
-        AXUIElementSetMessagingTimeout(last.before.window.element, 0.18)
         guard let current = last.before.window.element.frame,
               current.matches(last.after), tile.fits(beside: current, in: display.workArea, gap: gap),
               await isVisible(last.before.window, frame: current) else { return nil }
@@ -397,7 +490,6 @@ actor WindowService {
 
     func isVisible(_ window: WindowRef, frame: CGRect, id: CGWindowID? = nil) async -> Bool {
         // AX 写入响应会早于窗口服务器提交下一帧。仅在两边不同步时复查。
-        AXUIElementSetMessagingTimeout(window.element, 0.18)
         for attempt in 0...4 {
             if DesktopWindow.current().contains(where: { ($0.id == id || id == nil) && $0.matches(window, frame: frame) }) {
                 return true
@@ -409,8 +501,7 @@ actor WindowService {
     }
 
     private func write(_ element: AXUIElement, frame: CGRect) async -> CGRect? {
-        var pid: pid_t = 0
-        _ = AXUIElementGetPid(element, &pid)
+        let pid = element.processIdentifier
         return await withEnhancedUIDisabled(for: pid) {
             await writeUnwrapped(element, frame: frame)
         }
@@ -419,7 +510,6 @@ actor WindowService {
     private func writeUnwrapped(_ element: AXUIElement, frame: CGRect) async -> CGRect? {
         // 跨屏时先缩小以便移入小屏，再按目标屏幕约束重设尺寸。部分 App 会异步提交位置，
         // 位置落地后最多补写一次尺寸，避免反复写入造成窗口二次移动卡顿。
-        AXUIElementSetMessagingTimeout(element, 0.18)
         guard var actual = element.frame else { return nil }
         func waitForFrame() async -> Bool {
             try? await Task.sleep(for: .milliseconds(12))
@@ -540,7 +630,6 @@ actor WindowService {
         try check(snapshot.window.element)
         guard afterDrag || Self.matchesValidatedFrame(snapshot.window.element.frame, expected: snapshot.frame) else { throw WindowProblem.changed }
         if !afterDrag, snapshot.desktopID != nil { try await validate(snapshot) }
-        if let previous { AXUIElementSetMessagingTimeout(previous.before.window.element, 0.18) }
         // 若已知最小尺寸会导致与相邻窗口冲突，Smart Fit 模式下直接按可用空间落位，避免先移动再弹回。
         if smartFit, let previous, previous.display.hasSameIdentity(as: display), previous.tile.pair == tile,
            previous.before.window != snapshot.window, let occupied = previous.before.window.element.frame,
@@ -561,7 +650,6 @@ actor WindowService {
         let target = tile.frame(in: display.workArea, gap: gap)
         do {
             let result = try await move(snapshot, to: target, tile: tile, display: display)
-            if let previous { AXUIElementSetMessagingTimeout(previous.before.window.element, 0.18) }
             if let previous, previous.display.hasSameIdentity(as: display), previous.tile.pair == tile,
                previous.before.window != snapshot.window, let occupied = previous.before.window.element.frame,
                occupied.matches(previous.after), !tile.preservesGap(between: result.after, and: occupied, gap: gap),
