@@ -134,8 +134,9 @@ extension WindowService {
         let access = accessProvider()
         guard access != .basic else { throw WindowProblem.permission }
         let excluded = Set(excludedBundleIDs.compactMap(WorkspaceStore.normalizeBundleID))
-        let visible = DesktopWindow.current().filter { Display.containing($0.frame, in: screens) != nil }
-        let visibleByID = Dictionary(visible.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        let desktop = WindowEnumeration.desktopSnapshot()
+        let visible = WindowEnumeration.visibleWindows(from: desktop, on: screens)
+        let visibleByID = WindowEnumeration.indexMap(for: visible)
         var seen = Set<pid_t>()
         let targets: [(pid: pid_t, bundleID: String, appName: String)] = visible.compactMap { item in
             guard seen.insert(item.pid).inserted,
@@ -148,7 +149,7 @@ extension WindowService {
         try await withThrowingTaskGroup(of: [(Int, CapturedWindow)].self) { group in
             for (offset, target) in targets.enumerated() {
                 try Task.checkCancellation()
-                if offset >= 6, let batch = try await group.next() {
+                if offset >= WindowEnumeration.scanConcurrencyLimit, let batch = try await group.next() {
                     collected.append(contentsOf: batch)
                 }
                 group.addTask { [self] in
