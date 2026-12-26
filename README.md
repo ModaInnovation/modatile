@@ -1,158 +1,212 @@
 <h1 align="center">
-  <img src="Resources/modaTile.png" width="80" alt=""><br>
+  <img src="Resources/modaTile.png" width="80" alt="modaTile app icon"><br>
   modaTile
 </h1>
 
 <p align="center">
-  <strong>Native window tiling for Mac</strong><br>
-  Apple silicon · macOS 15 or later · Free and open source
+  <strong>Free, open-source Rectangle &amp; Magnet alternative for Apple Silicon Macs</strong><br>
+  Drag-to-snap, keyboard tiling, custom split-tree layouts, multi-display groups, window-group recall, and workspace profiles — built natively in Swift.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License: Apache 2.0"></a>
+  <a href="#requirements--installation"><img src="https://img.shields.io/badge/macOS-15%2B_Apple_Silicon-black.svg" alt="macOS 15+ Apple Silicon"></a>
+  <a href="https://modainnovation.com/downloads/modatile"><img src="https://img.shields.io/badge/Download-macOS_App-2ea44f.svg" alt="Download modaTile for macOS"></a>
+  <a href="https://github.com/ModaInnovation/modatile/actions/workflows/macos.yml"><img src="https://github.com/ModaInnovation/modatile/actions/workflows/macos.yml/badge.svg" alt="macOS CI Status"></a>
 </p>
 
 <p align="center">
   <a href="https://modainnovation.com/downloads/modatile"><strong>Download for Mac</strong></a> ·
-  <a href="https://modainnovation.com/modatile">Try the interactive demo</a> ·
-  <a href="https://github.com/ModaInnovation/modatile/actions/workflows/macos.yml">Build history</a> ·
+  <a href="https://modainnovation.com/modatile">Product Page &amp; Interactive Demo</a> ·
+  <a href="https://modainnovation.com/compare/rectangle-alternative">Rectangle &amp; Magnet Comparison</a> ·
+  <a href="https://github.com/ModaInnovation/modatile/releases/latest">Releases</a> ·
   <a href="README.zh-CN.md" lang="zh-CN">简体中文</a>
 </p>
 
-Looking for a free, open-source **Rectangle or Magnet alternative**? See [how modaTile compares with both](https://modainnovation.com/compare/rectangle-alternative). It’s part of Moda, a free and open-source [Setapp alternative](https://github.com/ModaInnovation).
-
-Drag a window by its title bar. A layout strip appears at the top of the display. Move the pointer over a zone to preview the new position, then release the mouse. Try placing your browser in the left two-thirds of the screen. Drag Notes into the remaining third on the right.
-
 <p align="center">
-  <img src="Docs/layouts-en.webp" width="560" alt="modaTile showing a window in the left two-thirds of a display and the six available layouts.">
+  <img src="Docs/layouts-en.webp" width="560" alt="modaTile showing a window placed in the left two-thirds of a display alongside its top layout strip.">
 </p>
 
-[Install](#installation) · [Controls](#controls) · [Updates](#updates) · [Build from source](#build-from-source)
-
-## Installation
-
-1. Download the latest DMG from the [website](https://modainnovation.com/downloads/modatile) or [GitHub Releases](https://github.com/ModaInnovation/modatile/releases/latest), open it and drag **modaTile** to **Applications**.
-2. Open modaTile from **Applications**. If macOS blocks the first launch, go to **System Settings → Privacy & Security** and choose **Open Anyway** for modaTile.
-3. In **Settings → Layouts**, move the pointer over the sample layouts to try them. Press ⌃⌥T in the app you want to arrange. On macOS 27.3 and later, **Allow this app** requests access to that app and opens System Settings. If no prompt appears, add or select modaTile there and choose the app. On earlier versions, choose **Open System Settings**.
-
-The permission appears under **Privacy & Security**. Its name depends on your macOS version.
-
-| macOS | Where to grant access |
-| --- | --- |
-| 27.3 or later | Open **System & App Protection Overrides** and click **+** to add modaTile. Select the apps you want to arrange or review the option to allow access to all apps. |
-| 27.0 to 27.2 | Open **Device Control & Data Access** and enable modaTile. |
-| Earlier versions | Open **Accessibility** and enable modaTile. |
-
-Reopen modaTile if prompted. You can find it in the menu bar.
-
-modaTile follows the order of **Preferred Languages** in **System Settings → General → Language & Region**. It uses the first Chinese or English entry it finds. All Chinese variants use Simplified Chinese. If neither language is listed, modaTile uses English.
-
-## Controls
-
-| Action | How to use it |
-| --- | --- |
-| Place a window | Drag the title bar and release over a zone in the strip at the top of the pointer’s display. In WeChat, the blank left sidebar also starts a drag. Automatic is the default. |
-| Move freely | Release outside the zones to leave the window where you dragged it. Press ⌃⌥Z to restore the original position. |
-| Choose a layout | Press ⌃⌥T to open the panel on the active window’s display. Use the arrow keys and press Return, or click a zone. |
-| Compare two windows | In the layout panel, press Tab or click **Pair with window**. Use ↑ and ↓ to choose a reference window and ← and → to change the split. Press Return to apply. |
-| End a comparison | Press ⌃⌥Z or choose **End comparison** in the menu bar. Windows you moved manually stay where you put them. |
-| Return to group | Press ⌃⌥R or choose **Return to group** in the menu bar to bring your last group forward and focus the main window. Open **Group windows** to check availability and window titles. |
-| Cancel | Press Esc to dismiss the panel. During a drag, release the mouse after Esc to restore the original position. |
-| Undo | Press ⌃⌥Z or choose **Undo last placement** in the menu bar. If you moved the window manually afterward, modaTile keeps its new position. |
-
-Choose from 16 positions across **Halves**, **Wide left**, **Wide right**, **Thirds** (first, center and last third), **Stack**, **Quarters** and **Fill**. Stack comes first on portrait displays. Dragging to the left, right or bottom edge snaps to that half, corners snap to quarters and the top edge beside the strip fills the screen. Moving a window to another display scales its position and size proportionally within the target display's usable area. Exit full screen before tiling. For apps with a custom title bar, drag an empty part of the bar or press ⌃⌥T.
-
-A blue dot suggests a complementary zone when the second window has fit that size. For unknown sizes, select a zone to try it. If an app's minimum size would close the gap, modaTile puts the second window back and offers a preview of an adjusted split. Confirm to resize both windows, or press Esc to cancel. If the windows need more width, try stacking them. ⌃⌥Z undoes a confirmed adjustment for both windows.
-
-### Fill open zones
-
-Place a window in a multi-zone layout by dragging it or using the keyboard. Suggestions appear in an open zone, with windows that fit on that display listed first. Scroll for more. A lock marks the first window and occupied zones. Start typing, click elsewhere or press Esc to keep just the first placement.
-
-Click a candidate or press ⌃⌥T again while suggestions are visible to use the keyboard. Use ← and → to choose a zone, ↑ and ↓ to choose a window, Space to assign it and Delete to clear it. For duplicate or missing titles, click the original window to confirm. You can leave zones empty. Click **Apply layout** or press Return after assigning windows to move them. Tab opens **Arrange windows** with your selections. A single ⌃⌥Z restores the whole group, including the first window's original position. Windows you adjusted manually keep their new positions.
-
-**Settings → Layouts → Suggestions for open zones** defaults to **Icons and titles**. Choose **Off** to dismiss automatic suggestions or **Window previews** for temporary, on-device thumbnails. Thumbnails require Screen Recording access. Until you grant access, the picker uses icons and titles.
-
-### Return to a window group
-
-Compare two windows or apply a layout to several windows. After replying to a message, press ⌃⌥R to bring those specific windows forward at their current sizes and positions. You can change the shortcut in **Settings → Shortcuts**.
-
-After dropping a window into a layout with several zones in the top strip, choose **Continue arranging…** from the menu bar. The window starts in the zone you chose. In a new multi-display layout, the main window starts on its current display when that display has a single independent zone.
-
-modaTile reports how many windows returned and why others were skipped. It skips closed, minimized, inaccessible and off-desktop windows. If the main window is unavailable, choose a replacement from **Group windows** to return with that window focused. You can also focus a member and choose **Set as main window**. Placing or undoing an unrelated single window keeps the group available. A successful group undo, ending the comparison or quitting modaTile clears it. The most recent group lives in memory for this session.
-
-### Custom layouts
-
 <p align="center">
-  <img src="Docs/custom-en.webp" width="560" alt="The Development template with a 70% left pane and a right column split into 40% and 60% zones.">
+  <a href="#why-modatile">Why modaTile</a> ·
+  <a href="#key-features">Key Features</a> ·
+  <a href="#keyboard-shortcuts">Shortcuts</a> ·
+  <a href="#comparison">Comparison</a> ·
+  <a href="#requirements--installation">Installation</a> ·
+  <a href="#build-from-source-privacy--license">Build &amp; Privacy</a> ·
+  <a href="#part-of-the-moda-innovation-suite">Moda Suite</a>
 </p>
 
-In **Settings → Custom**, select a zone to split it horizontally or vertically. Drag a divider or enter a percentage or a fixed size in points for either side. Swap the two sides or merge a whole branch. Changes are saved on this Mac. Use the Export and Import buttons in the template toolbar to share versioned JSON files; imports validate coordinates and partition rules and rename duplicates instead of overwriting built-in or existing layouts. The Development template gives the left window 70% of the usable width and divides the remaining column 40% above and 60% below, after spacing.
+---
 
-In **Settings → Layouts → Choose layouts…**, select the presets, saved templates and display groups you want in the top strip. Each group shows its zones on the current display when its screens are connected. Changes are saved automatically. **Clear** hides the strip, and **Restore defaults** brings back the presets and the current layout. ⌃⌥T still opens the full panel.
+**modaTile** is a free, open-source macOS window manager (Apache 2.0) written in native Swift, AppKit, and SwiftUI for **Apple Silicon Macs running macOS 15 (Sequoia) or later**. It combines familiar edge snapping and keyboard shortcuts with a visual top layout strip, custom split-tree templates, multi-display groups, window-group recall, persistent workspace profiles, and native automation—without a paid Pro tier or telemetry.
 
-Drag a window to a zone in the top strip to place it. For several windows, press ⌃⌥T, then L, or click **Arrange windows**. Choose a zone, then a window. Use ← → for zones, ↑ ↓ and Space to assign a window, Delete to clear a zone, and [ or ] for templates. Return applies the preview. Esc cancels. Unassigned zones stay empty. If a window exceeds its zone, modaTile attempts to roll back the group. ⌃⌥Z restores the latest group, skipping windows you moved manually.
+## Why modaTile
 
-### Display groups
+macOS window management often forces a tradeoff between basic single-window snappers and paid Pro upgrades for multi-window or multi-display workflows:
+
+- **More than single-window snapping**: Drag windows to screen edges or corners, drop them onto a customizable top layout strip, compare two windows side by side, or arrange multiple windows at once and bring that group back together with `⌃⌥R`.
+- **Custom layouts included for free**: Build arbitrary split-tree templates with percentage or fixed-point dividers, export/import versioned JSON files, and save persistent per-app workspace profiles—no paywall.
+- **Multi-display native**: Move windows across displays with proportional scaling, combine monitors into saved Display Groups, or span a single layout canvas across adjacent screens.
+- **Automation-ready and 100% local**: Control snapping, templates, workspaces, and undo via Apple Shortcuts or the `modatile://` URL scheme. Zero telemetry, no account required, open source under Apache 2.0.
+
+## Key Features
+
+### Drag-to-Snap & Visual Top Layout Strip
+
+- **Edge & corner snapping**: Drag a window to the left, right, or bottom edge for halves, any corner for quarters, or the top edge beside the strip to fill. Internal seams between adjacent monitors are ignored automatically so dragging across displays never snags.
+- **Top layout drop strip**: Drag to the top center of any display to preview and drop into built-in presets, custom templates, or display groups. Choose **Automatic** (default), **Shift**, **Control**, **Command**, or **Off** in **Settings → Layouts**, or enable **Always show top strip on drag** to show the strip immediately upon dragging a title bar.
+- **16 built-in zone positions + Center**: Covers **Halves**, **Wide left** (⅔ / ⅓), **Wide right** (⅓ / ⅔), **Thirds** (first, center, last), **Stack** (top/bottom—automatically prioritized on portrait displays), **Quarters**, **Fill**, and **Center** (70% × 80%).
+- **Configurable window spacing**: Adjust inner and outer gaps from `0` to `32 pt` (default `10 pt`, with **None** `0`, **Compact** `6`, **Standard** `10`, and **Relaxed** `20` presets).
+- **Menu bar quick popover**: One-click 3-row visual tiling grid, quick templates, saved workspace profiles, one-click workspace capture, and group/undo controls.
+- **Real-world app polish**: Supports dragging from the blank left sidebar in WeChat (`com.tencent.xinWeChat`), detects macOS Sequoia's native edge-drag tiling during onboarding so you can avoid duplicate snap outlines, and preserves manually moved windows during undo.
+
+### Keyboard Shortcuts
+
+All 21 global shortcuts are customizable in **Settings → Shortcuts** (with one-click **Restore defaults**):
+
+| Group | Action | Default Shortcut |
+| :--- | :--- | :--- |
+| **Basic tiling** | Left half (press repeatedly within 1.5 s to cycle `1/2 → 2/3 → 1/3`) | `⌃⌥←` |
+| | Right half (press repeatedly within 1.5 s to cycle `1/2 → 2/3 → 1/3`) | `⌃⌥→` |
+| | Top half / Bottom half | `⌃⌥↑` / `⌃⌥↓` |
+| | Fill / Center / Restore original size | `⌃⌥↩` / `⌃⌥C` / `⌃⌥⌫` |
+| **Thirds & ultrawide** | First third / Center third / Last third | `⌃⌥D` / `⌃⌥F` / `⌃⌥G` |
+| | Left ⅔ / Right ⅔ | `⌃⌥⇧←` / `⌃⌥⇧→` |
+| **Quarters & displays** | Top left / Top right / Bottom left / Bottom right | `⌃⌥U` / `⌃⌥I` / `⌃⌥J` / `⌃⌥K` |
+| | Move to previous / next display (proportional scaling) | `⌃⌥⌘←` / `⌃⌥⌘→` |
+| **Panels & undo** | Open layout panel (`Tab` to compare, `L` to arrange, `Esc` to cancel) | `⌃⌥T` |
+| | Return to last window group | `⌃⌥R` |
+| | Undo last placement / end comparison (up to 10 steps) | `⌃⌥Z` |
+
+### Custom Layout Templates & JSON Transfer
 
 <p align="center">
-  <img src="Docs/groups-en.webp" width="560" alt="Example Office group with a MacBook Pro and two stacked external displays, each using a different layout.">
+  <img src="Docs/custom-en.webp" width="560" alt="The Development template with a 70% left pane and a right column split 40% above and 60% below.">
 </p>
 
-In **Settings → Custom → Display groups**, check the displays you want, label them, and choose a template or Fill for each. Save the group. For a folding display with two extended screens, use the numbered map to identify the upper and lower panels. A pair of matching models follows the relative order in macOS when reconnected in the same orientation. Review the map after changing the arrangement. A missing screen or deleted template makes the affected group unavailable until you reconnect or edit it.
+- **Visual split-tree editor**: In **Settings → Custom → Templates**, split any zone horizontally or vertically, drag dividers (with magnetic snapping at 33%, 50%, and 67%), set exact percentages or fixed sizes in points for either side, swap branches, or merge.
+- **Built-in Development template**: Starts with a `70%` left pane and a right column split `40%` above and `60%` below.
+- **Shareable JSON import & export**: Export and import versioned JSON bundles (`schemaVersion: 1`, up to 256 KB / 64 templates / 32 zones per template). Imports validate coordinates, partition trees, and non-overlapping bounds, and rename duplicates automatically instead of overwriting existing or built-in templates.
+- **Curate your top strip**: In **Settings → Layouts → Choose layouts…**, pick which presets, custom templates, and display groups appear in the top drop strip.
 
-Press ⌃⌥T, then L. Choose a group from the menu, or use **All displays** with the active template or **One per display**. Pick a zone and choose **Move current** to send one window there. To place a group, assign windows from the visible desktops and choose **Apply layout**. ⌃⌥Z restores eligible windows to their original screens. Groups store screen and layout choices. Choose the actual windows each time.
+### Multi-Display Groups & Spanning Canvases
 
-When an external display is unplugged or wakes, the current layout panel closes and modaTile refreshes the connected displays. Group undo restores windows on displays that remain available and keeps windows from the missing display in the undo record. After reconnecting the display, press ⌃⌥Z again to continue when those windows are still at their placed positions.
+<p align="center">
+  <img src="Docs/groups-en.webp" width="560" alt="Example Office display group combining a MacBook Pro with two stacked external displays, each assigned its own layout.">
+</p>
 
-Each display normally gets its own zones. To deliberately span adjacent screens, mark both as **Span** and choose a canvas template. This requires a continuous horizontal or vertical strip of usable screen space and macOS “Displays have separate Spaces” turned off. Independent layouts work with either setting.
+- **Saved display groups**: In **Settings → Custom → Display groups**, select connected screens, label them, and assign a template or Fill to each. Identical monitor models are matched by their relative spatial order when reconnected in the same orientation, alongside system display UUID matching.
+- **Instant multi-screen boards**: Press `⌃⌥T`, then `L` to choose a saved Display Group, **All displays** (applies the active template to every screen), or **One per display**.
+- **Cross-display spanning canvases**: Mark adjacent monitors as **Span** to apply a single template across a continuous horizontal or vertical strip (requires macOS **Displays have separate Spaces** turned off; independent per-display layouts work with either setting).
+- **Resilient disconnect & undo**: Unplugging or waking a monitor refreshes connected displays automatically. Undoing a multi-display group restores online screens immediately and retains disconnected windows in the undo record so pressing `⌃⌥Z` again after reconnecting finishes the restore.
 
-### Workspace profiles & excluded apps
+### Window Groups, Side-by-Side Comparison & Open-Zone Suggestions
 
-In **Settings → Custom → Workspaces**, capture your currently visible standard windows as a persistent profile keyed by app bundle identifier and display. Apply saved profiles or templates from the menu bar popover, and capture a new profile in one click.
+- **Compare two windows** (`⌃⌥T` → `Tab`): Pair your active window with another window on the same display and desktop (including separate documents of the same app), hover to outline candidates, or click **Identify…** for duplicate/untitled windows. Handles minimum-size conflicts automatically or prompts first when **Ask before adjusting minimum size** is enabled.
+- **Multi-window arrangement** (`⌃⌥T` → `L`): Assign multiple windows to zones across templates or display groups (`←`/`→` zones, `↑`/`↓` windows, `Space` assign, `Delete` clear, `[`/`]` switch templates, `Return` apply).
+- **Return to group** (`⌃⌥R`): Brings your most recent multi-window layout or comparison back to the front together and focuses the main window, skipping closed, minimized, inaccessible, or off-desktop windows and letting you pick a replacement main window under **Group windows**.
+- **Optional open-zone suggestions**: Under **Settings → Layouts → Suggestions for open zones** (defaults to **Off**), enable **Icons and titles** or **Window previews** (temporary on-device thumbnails; requires optional Screen Recording access) to populate remaining zones right after placing a window.
 
-In **Settings → Layouts → Excluded apps**, add apps by bundle identifier or from the running-apps menu. Excluded apps are skipped by edge snapping, quick layouts, multi-window suggestions and workspace profiles.
+### Workspace Profiles, Excluded Apps & Automation
 
-### URL scheme & Shortcuts
+- **Workspace profiles**: In **Settings → Custom → Workspaces** or the menu bar popover, capture up to 24 visible standard windows as a persistent profile keyed by app bundle identifier and display, then restore the layout in one click.
+- **Excluded apps**: Add apps by bundle identifier or from running apps in **Settings → Layouts → Excluded apps** to skip them during edge snapping, quick layouts, open-zone suggestions, and workspace profiles.
+- **`modatile://` URL scheme**: Automate actions from scripts, launchers, or workflows:
+  - `modatile://snap/<zone>` (for example `left`, `center-third`, `left-two-thirds`, `top-left`, `fill`, `center`)
+  - `modatile://template/<id-or-slug>`
+  - `modatile://profile/<id-or-slug>`
+  - `modatile://undo`
+  - Strict parser rejects oversized URLs (> 256 bytes), unknown commands/zones, control characters, and path traversal tokens.
+- **Apple Shortcuts (App Intents)**: Native intents for **Snap Active Window**, **Apply Layout Template**, **Apply Workspace Profile**, and **Undo Last Window Placement**.
 
-Automate modaTile with the `modatile://` URL scheme: `modatile://snap/<zone>` (for example `left`, `center-third` or `left-two-thirds`), `modatile://template/<id-or-slug>`, `modatile://profile/<id-or-slug>` and `modatile://undo`. Invalid commands, unknown zones, path traversal tokens and oversized URLs are rejected.
+## Comparison
 
-The same actions are available in Apple Shortcuts via App Intents (**Snap Active Window**, **Apply Layout Template**, **Apply Workspace Profile** and **Undo Last Window Placement**).
+Objective comparison of **modaTile** with **Rectangle** and **Magnet** (see the full breakdown on the [Rectangle & Magnet comparison page](https://modainnovation.com/compare/rectangle-alternative)):
 
-### Compare two windows
+| Capability | modaTile | Rectangle | Magnet |
+| :--- | :--- | :--- | :--- |
+| **Price & License** | Free, open source (Apache 2.0) | Free, open source (MIT); paid Rectangle Pro available separately | Paid one-time purchase on Mac App Store (closed source) |
+| **Drag Snapping** | Edge/corner snapping + customizable top layout drop strip | Edge/corner snap areas | Edge/corner snapping + menu bar & green-button hover menu |
+| **Keyboard Shortcuts** | 21 customizable shortcuts incl. 1/2 → 2/3 → 1/3 cycling & layout panel (`⌃⌥T`) | Customizable shortcuts incl. repeated-press cycling | Customizable shortcuts for halves, thirds, quarters & custom sizes |
+| **Custom Split Layouts** | Built-in visual split-tree editor (percent or fixed pt) + JSON import/export | Fixed presets in free version (custom layouts in paid Rectangle Pro) | Presets + custom window sizes & shortcuts |
+| **Window Groups & Workspaces** | Side-by-side compare, multi-window arrange, group recall (`⌃⌥R`), persistent workspace profiles | Single-window tiling in free version (app layouts in paid Rectangle Pro) | Single-window snapping |
+| **Multi-Display** | Proportional throw, saved Display Groups, cross-screen spanning canvases | Cross-display throw & independent screen snapping | Up to 6 external displays, portrait/landscape snapping & throw |
+| **Automation** | `modatile://` URL scheme + Apple Shortcuts (App Intents) | `rectangle://` URL scheme | Menu bar, drag & shortcuts (iCloud settings sync) |
+| **System Requirements** | macOS 15 (Sequoia)+, Apple Silicon (M1+) | macOS 14+ (legacy builds for older macOS), Intel & Apple Silicon | macOS (Ventura / Sonoma / Sequoia+), Intel & Apple Silicon |
 
-Start in the window you want to type in. The picker lists eligible windows on the same display and desktop, including separate documents in one app. Hover over a row to outline the original window. For matching or missing titles, choose **Identify…** and click the original window. The blue preview is your main window and teal is the reference. Press Tab to return to single-window layouts or Esc to cancel.
+Need Intel Mac support or an older macOS version? **Rectangle** (MIT) and **Magnet** both support Intel and pre-Sequoia Macs. Looking for a free, Apache 2.0 native Apple Silicon manager with custom split-tree layouts, multi-display groups, window-group recall, workspace profiles, and Shortcuts/URL automation without a paid upgrade tier? **modaTile** is built for that workflow.
 
-After confirmation, modaTile checks the actual sizes, tries one correction if needed and returns focus to the main window. A change of orientation asks for confirmation. The latest placement replaces the previous undo record. Undo skips closed, unavailable or manually adjusted windows.
+## Requirements & Installation
 
-In **Settings → Layouts**, choose Automatic, require Shift, Control or Command during a drag, or turn the strip off. You can also adjust window spacing from 0 to 32 points, set global shortcuts or launch at login. modaTile uses macOS Accessibility to read and set window positions and sizes. It reads window titles locally when showing suggestions, listing windows or checking group members. All layout actions work with icons and titles.
+### Requirements
 
-## Updates
+- **macOS 15 (Sequoia) or later**
+- **Apple Silicon** (M1 or newer)
 
-Sparkle checks for updates daily by default. Choose **Check for Updates…** in the menu bar or **Check for updates** in **Settings → Updates**. When an update is available, choose **Install and relaunch**. Sparkle verifies the signature before installation.
+### Standalone Download
 
-## Build from source
+1. Download the latest DMG from the [modaTile Download Page](https://modainnovation.com/downloads/modatile) ([direct DMG](https://modainnovation.com/modatile/download)) or [GitHub Releases](https://github.com/ModaInnovation/modatile/releases/latest).
+2. Open the `.dmg` and drag **modaTile** to **Applications**.
+3. Launch **modaTile** from **Applications** and follow the onboarding prompt to grant window access.
 
-modaTile uses Swift, AppKit, SwiftUI and Sparkle 2.11.0. Use an Apple silicon Mac with Xcode 26.3 or newer and the macOS 26 SDK or later.
+### Install via Moda Hub
+
+Prefer one place to install and update all Moda apps? Download [Moda Hub](https://modainnovation.com/downloads) ([direct DMG](https://modainnovation.com/modahub/download)).
+
+### Permissions & Updates
+
+- **Window access (required)**: Needed to read and move/resize windows across apps. The System Settings pane name depends on your macOS version:
+  - **macOS 15 – 26**: **System Settings → Privacy & Security → Accessibility** — enable **modaTile**.
+  - **macOS 27.0 – 27.2**: **System Settings → Privacy & Security → Device Control & Data Access** — enable **modaTile**.
+  - **macOS 27.3+**: **System Settings → Privacy & Security → System & App Protection Overrides** — add **modaTile** and choose the apps to allow ([Apple permission documentation](https://support.apple.com/en-us/149699)).
+- **Screen Recording (optional)**: Only required if you opt in to **Window previews** thumbnails under **Settings → Layouts → Suggestions for open zones**. Every tiling, template, display-group, and workspace feature works without Screen Recording.
+- **Language & Updates**: Bilingual **English** and **简体中文** UI (follows macOS Preferred Languages or switches manually in **Settings → General**). Sparkle checks for signed updates daily by default (**Check for Updates…** in the menu bar or **Settings → Updates**).
+
+## Build from Source, Privacy & License
+
+### Build from Source
+
+Requires an **Apple Silicon Mac** running macOS 15+ with **Swift 6.0 / Xcode** developer tools installed.
 
 ```bash
 git clone https://github.com/ModaInnovation/modatile.git
 cd modatile
+
+# Run unit tests
 bash Tests/run.sh
-./setup-signing.sh
-./build.sh
+
+# Build the release binary
+swift build -c release
 ```
 
-The build and test scripts download Sparkle on first use and verify its SHA-256 checksum. Run `./setup-signing.sh` once to create a local signing identity. For subsequent builds, run `./build.sh`. The signing files go to `~/agent-output/secrets/modaTile/build` and the app and DMG go to `~/agent-output/apps/modaTile`. Override these paths with `MODATILE_SIGNING_DIR` and `MODATILE_OUTPUT_DIR`.
+### Privacy & Security
 
-<details>
-<summary>Signing and release workflow for maintainers</summary>
+- **100% local, zero telemetry**: modaTile requires no account and sends no analytics (`SUEnableSystemProfiling` is disabled).
+- **On-device window data**: Window frames and titles are read locally via macOS Accessibility APIs only when tiling, listing candidates, or checking group members. Optional open-zone thumbnails are captured temporarily in memory via ScreenCaptureKit and never uploaded.
+- **Signed update checks**: The only network request is Sparkle update checking with Ed25519 signature verification (`SURequireSignedFeed` and `SUVerifyUpdateBeforeExtraction` enabled), configurable in **Settings → Updates**.
 
-The [macOS workflow](.github/workflows/macos.yml) runs tests and compiles the app in parallel on branch pushes and pull requests. It uses temporary signing keys to verify the DMG, first release, upgrades, feed integrity and rollback protection. Successful pushes to `main` retain the unsigned executable for seven days. You can also run the workflow manually to rehearse packaging.
+### Contributing & License
 
-Push an increasing `vMAJOR.MINOR.PATCH` tag on a commit that passed CI on `main`. The release job checks the repository, commit and SHA-256 digest before reusing the artifact. It reruns tests and compilation if needed. The first release takes its version from `Resources/Info.plist`. Later releases use the tag and increment the build number from the previous signed `appcast.xml`. The workflow signs the app, uses a separate Ed25519 key to sign the DMG and feed, and verifies both checksums on the GitHub draft before publication.
+Bug reports and pull requests are welcome on [GitHub](https://github.com/ModaInnovation/modatile).
 
-The `macos-release` environment is restricted to release tags and uses `MODATILE_KEYCHAIN_BASE64`, `MODATILE_KEYCHAIN_PASSWORD` and `SPARKLE_PRIVATE_KEY`. Independent distributions need their own repository ID, bundle identifier, certificate fingerprint, Sparkle public key, feed URL and matching release tests.
+Licensed under the [Apache License 2.0](LICENSE).
 
-</details>
+## Part of the Moda Innovation Suite
 
-## License
+**modaTile** is part of [Moda Innovation](https://modainnovation.com) — a free, open-source suite of native Apple Silicon macOS utilities, installable individually or together via [Moda Hub](https://modainnovation.com/downloads):
 
-[Apache License 2.0](LICENSE)
+| App | What it does | Links |
+| :--- | :--- | :--- |
+| **modaTile** | Window manager with drag snapping, keyboard shortcuts, custom split layouts, display groups, and workspace profiles | [Website](https://modainnovation.com/modatile) · [GitHub](https://github.com/ModaInnovation/modatile) |
+| **modaBar** | Menu bar icon manager with search, notch support, and per-display layouts | [Website](https://modainnovation.com/modabar) · [GitHub](https://github.com/ModaInnovation/modabar) |
+| **modaShot** | Native screenshot, scrolling capture, annotation, OCR, GIF, and screen recording tool | [Website](https://modainnovation.com/modashot) · [GitHub](https://github.com/ModaInnovation/modashot) |
+| **modaPaste** | Local-first clipboard manager with searchable history, pinned items, and quick paste | [Website](https://modainnovation.com/modapaste) · [GitHub](https://github.com/ModaInnovation/modapaste) |
+| **modaNitor** | Mac system monitor that explains why your Mac is slow, won't sleep, or lacks power | [Website](https://modainnovation.com/modanitor) · [GitHub](https://github.com/ModaInnovation/modanitor) |
+| **modaClean** | Developer & AI coding disk cleaner, folder size map, and related-file app uninstaller | [Website](https://modainnovation.com/modaclean) · [GitHub](https://github.com/ModaInnovation/modaclean) |
 
-Other product names are trademarks of their owners. Moda Innovation isn’t affiliated with them.
+Explore all apps at [modainnovation.com](https://modainnovation.com) or on [GitHub](https://github.com/ModaInnovation).
+
+---
+
+<sub>Other product names are trademarks of their respective owners. Moda Innovation is not affiliated with them.</sub>
