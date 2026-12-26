@@ -8,6 +8,93 @@ import ModaPermissions
 import ModaUpdate
 import SwiftUI
 
+enum TileSettingField {
+    case fillMode, trigger, edgeSnap, alwaysShowStrip, confirmMinSize, gap
+}
+
+@MainActor
+final class TileSettingsState: ObservableObject {
+    var didChange: ((TileSettingField) -> Void)?
+
+    @Published var fillMode: FillMode {
+        didSet {
+            UserDefaults.standard.set(fillMode.rawValue, forKey: "fillMode")
+            didChange?(.fillMode)
+        }
+    }
+    @Published var trigger: Trigger {
+        didSet {
+            UserDefaults.standard.set(trigger.rawValue, forKey: "trigger")
+            didChange?(.trigger)
+        }
+    }
+    @Published var edgeSnapEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(edgeSnapEnabled, forKey: "edgeSnapEnabled")
+            didChange?(.edgeSnap)
+        }
+    }
+    @Published var alwaysShowStripOnDrag: Bool {
+        didSet {
+            UserDefaults.standard.set(alwaysShowStripOnDrag, forKey: "alwaysShowStripOnDrag")
+            didChange?(.alwaysShowStrip)
+        }
+    }
+    @Published var confirmMinSizeAdjustment: Bool {
+        didSet {
+            UserDefaults.standard.set(confirmMinSizeAdjustment, forKey: "confirmMinSizeAdjustment")
+            didChange?(.confirmMinSize)
+        }
+    }
+    @Published var gap: Int {
+        didSet {
+            UserDefaults.standard.set(gap, forKey: "gap")
+            didChange?(.gap)
+        }
+    }
+
+    init() {
+        fillMode = FillMode(rawValue: UserDefaults.standard.string(forKey: "fillMode") ?? "") ?? .off
+        trigger = Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .automatic
+        edgeSnapEnabled = UserDefaults.standard.object(forKey: "edgeSnapEnabled") as? Bool ?? true
+        alwaysShowStripOnDrag = UserDefaults.standard.bool(forKey: "alwaysShowStripOnDrag")
+        confirmMinSizeAdjustment = UserDefaults.standard.bool(forKey: "confirmMinSizeAdjustment")
+        gap = min(32, max(0, UserDefaults.standard.object(forKey: "gap") as? Int ?? 10))
+    }
+}
+
+@MainActor
+final class TileAccessState: ObservableObject {
+    @Published fileprivate(set) var access = AccessibilityAccess.current()
+    @Published fileprivate(set) var screenCaptureAccess = ScreenCaptureAccess.preflight()
+    @Published fileprivate(set) var accessTarget: NSRunningApplication?
+    @Published var message = ""
+
+    func refresh() {
+        access = AccessibilityAccess.current()
+        screenCaptureAccess = ScreenCaptureAccess.preflight()
+        if accessTarget?.isTerminated == true || access.permits(accessTarget?.bundleIdentifier) { accessTarget = nil }
+    }
+
+    func setAccessTarget(_ app: NSRunningApplication?) {
+        accessTarget = app
+    }
+}
+
+@MainActor
+final class TileScreenState: ObservableObject {
+    @Published private(set) var screens = Display.current()
+
+    func replace(_ screens: [Display]) {
+        self.screens = screens
+    }
+}
+
+@MainActor
+final class TileNavigationState: ObservableObject {
+    @Published var page: SettingsPage = .layouts
+}
+
 @MainActor
 final class TileController: NSObject, ObservableObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     static let onboardingCompletedKey = "hasCompletedOnboarding"
@@ -28,13 +115,18 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     lazy var diagnosticContributor = TileDiagnosticContributor(store: diagnosticStore) { [weak self] in
         self?.diagnosticSnapshot() ?? .empty
     }
-    @Published private(set) var screens = Display.current()
+    let settingsState = TileSettingsState()
+    let accessState = TileAccessState()
+    let screenState = TileScreenState()
+    let navigation = TileNavigationState()
+    var screens: [Display] { screenState.screens }
     var editorArea: CGRect {
         settings?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
     }
     private lazy var placement = PlacementController(templates: templates)
     private var status: NSStatusItem?
     private var popover: NSPopover?
+    private var popoverHost: NSHostingController<MenuBarPopoverView>?
     private var afterPopoverClose: (() -> Void)?
     private var lastExternalApp: NSRunningApplication?
     private var settings: ModaSettingsWindow?
@@ -46,49 +138,43 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     private var deepLinkDrainTask: Task<Void, Never>?
     var deepLinkExecutor: (@MainActor (DeepLinkRoute) async -> TileActionResult)?
     var excludedBundleIDsForPlacement: Set<String> { placement.excludedBundleIDs }
-    @Published var page: SettingsPage = .layouts
-    @Published private(set) var access = AccessibilityAccess.current()
-    @Published private(set) var screenCaptureAccess = ScreenCaptureAccess.preflight()
-    @Published private(set) var accessTarget: NSRunningApplication?
-    @Published var message = ""
-    @Published var fillMode = FillMode(rawValue: UserDefaults.standard.string(forKey: "fillMode") ?? "") ?? .off {
-        didSet {
-            UserDefaults.standard.set(fillMode.rawValue, forKey: "fillMode")
-            placement.fillMode = fillMode
-            syncDiagnosticSnapshot()
-        }
+    var page: SettingsPage {
+        get { navigation.page }
+        set { navigation.page = newValue }
     }
-    @Published var trigger = Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .automatic {
-        didSet {
-            UserDefaults.standard.set(trigger.rawValue, forKey: "trigger")
-            placement.trigger = trigger
-            syncDiagnosticSnapshot()
-        }
+    var access: AccessibilityAccess { accessState.access }
+    var screenCaptureAccess: Bool { accessState.screenCaptureAccess }
+    var accessTarget: NSRunningApplication? {
+        get { accessState.accessTarget }
+        set { accessState.setAccessTarget(newValue) }
     }
-    @Published var edgeSnapEnabled = UserDefaults.standard.object(forKey: "edgeSnapEnabled") as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(edgeSnapEnabled, forKey: "edgeSnapEnabled")
-            placement.edgeSnapEnabled = edgeSnapEnabled
-        }
+    var message: String {
+        get { accessState.message }
+        set { accessState.message = newValue }
     }
-    @Published var alwaysShowStripOnDrag = UserDefaults.standard.bool(forKey: "alwaysShowStripOnDrag") {
-        didSet {
-            UserDefaults.standard.set(alwaysShowStripOnDrag, forKey: "alwaysShowStripOnDrag")
-            placement.alwaysShowStripOnDrag = alwaysShowStripOnDrag
-        }
+    var fillMode: FillMode {
+        get { settingsState.fillMode }
+        set { settingsState.fillMode = newValue }
     }
-    @Published var confirmMinSizeAdjustment = UserDefaults.standard.bool(forKey: "confirmMinSizeAdjustment") {
-        didSet {
-            UserDefaults.standard.set(confirmMinSizeAdjustment, forKey: "confirmMinSizeAdjustment")
-            placement.confirmMinSizeAdjustment = confirmMinSizeAdjustment
-        }
+    var trigger: Trigger {
+        get { settingsState.trigger }
+        set { settingsState.trigger = newValue }
     }
-    @Published var gap = min(32, max(0, UserDefaults.standard.object(forKey: "gap") as? Int ?? 10)) {
-        didSet {
-            UserDefaults.standard.set(gap, forKey: "gap")
-            placement.gap = CGFloat(gap)
-            syncDiagnosticSnapshot()
-        }
+    var edgeSnapEnabled: Bool {
+        get { settingsState.edgeSnapEnabled }
+        set { settingsState.edgeSnapEnabled = newValue }
+    }
+    var alwaysShowStripOnDrag: Bool {
+        get { settingsState.alwaysShowStripOnDrag }
+        set { settingsState.alwaysShowStripOnDrag = newValue }
+    }
+    var confirmMinSizeAdjustment: Bool {
+        get { settingsState.confirmMinSizeAdjustment }
+        set { settingsState.confirmMinSizeAdjustment = newValue }
+    }
+    var gap: Int {
+        get { settingsState.gap }
+        set { settingsState.gap = newValue }
     }
 
     var canUndoPlacement: Bool { placement.canUndo }
@@ -114,8 +200,32 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             guard kind == .accessibility else { return }
             self?.refreshAccess()
         }
+        bindSettingsState()
         bindWorkspaceStore()
         syncDiagnosticSnapshot()
+    }
+
+    private func bindSettingsState() {
+        settingsState.didChange = { [weak self] field in
+            guard let self else { return }
+            switch field {
+            case .fillMode:
+                placement.fillMode = fillMode
+                syncDiagnosticSnapshot()
+            case .trigger:
+                placement.trigger = trigger
+                syncDiagnosticSnapshot()
+            case .edgeSnap:
+                placement.edgeSnapEnabled = edgeSnapEnabled
+            case .alwaysShowStrip:
+                placement.alwaysShowStripOnDrag = alwaysShowStripOnDrag
+            case .confirmMinSize:
+                placement.confirmMinSizeAdjustment = confirmMinSizeAdjustment
+            case .gap:
+                placement.gap = CGFloat(gap)
+                syncDiagnosticSnapshot()
+            }
+        }
     }
 
     private func bindWorkspaceStore() {
@@ -250,7 +360,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             self.popover = next
             return next
         }()
-        let view = MenuBarPopoverView(app: self, targetApp: targetApp) { [weak self, weak panel] completion in
+        let view = MenuBarPopoverView(app: self, targetApp: targetApp, sessionID: UUID()) { [weak self, weak panel] completion in
             self?.afterPopoverClose = completion
             panel?.performClose(nil)
             // Fallback in case popover was already closed without triggering delegate.
@@ -259,8 +369,11 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
                 pending()
             }
         }
-        let host = NSHostingController(rootView: view)
-        panel.contentViewController = host
+        let host = MenuBarPopoverHosting.controller(reusing: popoverHost, rootView: view)
+        popoverHost = host
+        if panel.contentViewController !== host {
+            panel.contentViewController = host
+        }
         panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         panel.contentViewController?.view.window?.makeKey()
     }
@@ -383,7 +496,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         placement.cancel()
         refresh()
         if onboardingWindow == nil {
-            let view = OnboardingView(app: self) { [weak self] in
+            let view = OnboardingView(app: self, access: accessState) { [weak self] in
                 UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
                 self?.onboardingWindow?.close()
                 self?.onboardingWindow = nil
@@ -421,7 +534,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
                 if index > 0 { try? await Task.sleep(for: delay) }
                 guard !Task.isCancelled, let self else { return }
                 if index > 0 { Display.invalidateMetadataCache() }
-                self.screens = Display.current()
+                self.screenState.replace(Display.current())
                 self.syncDiagnosticSnapshot()
             }
             self?.displayRefreshTask = nil
@@ -434,9 +547,9 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         placement.screenChanged()
     }
 
-    func windowDidChangeScreen(_ notification: Notification) { screens = Display.current() }
+    func windowDidChangeScreen(_ notification: Notification) { screenState.replace(Display.current()) }
     @objc private func spaceChanged() {
-        screens = Display.current()
+        screenState.replace(Display.current())
         placement.cancel()
     }
 
@@ -513,9 +626,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
 
     private func refreshAccess() {
-        access = AccessibilityAccess.current()
-        screenCaptureAccess = ScreenCaptureAccess.preflight()
-        if accessTarget?.isTerminated == true || access.permits(accessTarget?.bundleIdentifier) { accessTarget = nil }
+        accessState.refresh()
         syncDiagnosticSnapshot()
     }
 

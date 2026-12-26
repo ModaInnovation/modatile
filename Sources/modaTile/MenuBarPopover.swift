@@ -4,10 +4,25 @@ import ModaDesign
 import ModaUpdate
 import SwiftUI
 
+enum MenuBarPopoverHosting {
+    @MainActor
+    static func controller(
+        reusing existing: NSHostingController<MenuBarPopoverView>?,
+        rootView: MenuBarPopoverView
+    ) -> NSHostingController<MenuBarPopoverView> {
+        if let existing {
+            existing.rootView = rootView
+            return existing
+        }
+        return NSHostingController(rootView: rootView)
+    }
+}
+
 struct MenuBarPopoverView: View {
-    @ObservedObject var app: TileController
+    let app: TileController
     @ObservedObject private var updates = UpdateCenter.shared
     let targetApp: NSRunningApplication?
+    var sessionID = UUID()
     let onClose: ((() -> Void)?) -> Void
 
     @ViewState private var groupExpanded = false
@@ -236,12 +251,20 @@ struct MenuBarPopoverView: View {
         }
         .padding(12)
         .frame(width: 286)
+        .id(sessionID)
         .background {
             ModaVisualEffectView(material: .popover, blendingMode: .behindWindow, state: .active, cornerRadius: 12)
         }
         .foregroundStyle(ModaTheme.ink)
         .tint(ModaTheme.accent)
         .modaAppearance()
+        .onChange(of: sessionID) { _, _ in
+            groupExpanded = false
+            groupRows = []
+            loadingGroup = false
+            templatesExpanded = false
+            profilesExpanded = false
+        }
     }
 
     private func loadGroupRows() {

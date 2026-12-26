@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ModaAppCore
 import ModaDesign
 import ModaDiagnostics
@@ -52,8 +53,14 @@ enum SettingsPage: String, CaseIterable, Hashable {
 struct SettingsView: View {
     static var windowTitle: String { tr("modaTile 设置", "modaTile Settings") }
 
-    @ObservedObject var app: TileController
+    let app: TileController
+    @ObservedObject var navigation: TileNavigationState
     @ObservedObject private var updates = UpdateCenter.shared
+
+    init(app: TileController) {
+        self.app = app
+        self.navigation = app.navigation
+    }
 
     private var navItems: [ModaSettingsNavItem<SettingsPage>] {
         SettingsPage.allCases.map { page in
@@ -72,12 +79,18 @@ struct SettingsView: View {
             productSuffix: "Tile",
             appIcon: TileAssets.appIcon,
             items: navItems,
-            selection: $app.page,
-            pageTitle: app.page.title
+            selection: $navigation.page,
+            pageTitle: navigation.page.title
         ) {
-            switch app.page {
+            switch navigation.page {
             case .layouts:
-                LayoutsPreferences(app: app, library: app.templates)
+                LayoutsPreferences(
+                    app: app,
+                    library: app.templates,
+                    settings: app.settingsState,
+                    access: app.accessState,
+                    screens: app.screenState
+                )
             case .custom:
                 LayoutPreferences(app: app)
             case .shortcuts:
@@ -97,34 +110,37 @@ struct SettingsView: View {
                 )
             }
         }
-        .onChange(of: app.page) { app.shortcuts.cancelRecording() }
+        .onChange(of: navigation.page) { app.shortcuts.cancelRecording() }
         .modaAppearance()
     }
 }
 
 private struct LayoutsPreferences: View {
-    @ObservedObject var app: TileController
+    let app: TileController
     @ObservedObject var library: Templates
+    @ObservedObject var settings: TileSettingsState
+    @ObservedObject var access: TileAccessState
+    @ObservedObject var screens: TileScreenState
     @ViewState private var choosing = false
     @ViewState private var newExcludedID = ""
 
     private var screen: Display? {
-        app.screens.first { $0.visible == app.editorArea } ?? app.screens.first
+        screens.screens.first { $0.visible == app.editorArea } ?? screens.screens.first
     }
 
     var body: some View {
         if let screen {
-            let strip = library.strip(on: screen, screens: app.screens, gap: CGFloat(app.gap),
+            let strip = library.strip(on: screen, screens: screens.screens, gap: CGFloat(settings.gap),
                                       separateSpaces: NSScreen.screensHaveSeparateSpaces)
             VStack(spacing: 10) {
                 StripDemo(
                     contents: strip,
-                    gap: CGFloat(app.gap),
+                    gap: CGFloat(settings.gap),
                     portrait: screen.visible.height > screen.visible.width,
                     onRestoreDefaults: { library.stripSelection = nil }
                 )
                     .id(ModaLocale.shared.language)
-                Instructions(keys: app.shortcuts, trigger: strip.count == 0 ? .off : app.trigger,
+                Instructions(keys: app.shortcuts, trigger: strip.count == 0 ? .off : settings.trigger,
                              snapsToEdges: snapsToEdges)
             }
         }
@@ -133,41 +149,41 @@ private struct LayoutsPreferences: View {
             ModaPermissionRow(
                 tr("窗口控制权限", "Window access"),
                 symbol: "hand.raised",
-                detail: app.access == .full ? nil : permissionGuide,
-                status: ModaPermissionStatus(accessibility: app.access),
-                statusLabel: app.access.title,
+                detail: access.access == .full ? nil : permissionGuide,
+                status: ModaPermissionStatus(accessibility: access.access),
+                statusLabel: access.access.title,
                 actionTitle: accessButton,
                 prominentAction: true,
                 onAction: { app.requestAccess() },
-                onRefresh: app.access == .full ? nil : { app.refresh() }
+                onRefresh: access.access == .full ? nil : { app.refresh() }
             )
             ModaSettingsDivider()
             ModaSettingRow(tr("拖动时显示布局", "Show layouts while dragging"), "cursorarrow.motionlines", detail: triggerDetail) {
                 HStack(spacing: 8) {
-                    ModaMenuPicker(tr("拖动时显示布局", "Show layouts while dragging"), selection: $app.trigger, options: Trigger.allCases) { $0.label }
+                    ModaMenuPicker(tr("拖动时显示布局", "Show layouts while dragging"), selection: $settings.trigger, options: Trigger.allCases) { $0.label }
                     Button(tr("选择布局…", "Choose layouts…")) { choosing = true }
                         .buttonStyle(ActionStyle())
                         .popover(isPresented: $choosing, arrowEdge: .trailing) {
                             if let screen {
-                                StripSettings(library: library, screen: screen, screens: app.screens,
-                                              gap: CGFloat(app.gap), presented: $choosing)
+                                StripSettings(library: library, screen: screen, screens: screens.screens,
+                                              gap: CGFloat(settings.gap), presented: $choosing)
                             }
                         }
                 }
             }
             ModaSettingsDivider()
             ModaSettingRow(tr("总是显示顶部布局条", "Always show top strip on drag"), "dock.arrow.up.rectangle",
-                           detail: app.trigger == .automatic
+                           detail: settings.trigger == .automatic
                                ? tr("开始拖动就显示布局条，不必先移到屏幕顶部。", "Show the strip as soon as you start dragging, without moving to the top first.")
                                : automaticOnly) {
-                Toggle(tr("总是显示顶部布局条", "Always show top strip on drag"), isOn: $app.alwaysShowStripOnDrag)
+                Toggle(tr("总是显示顶部布局条", "Always show top strip on drag"), isOn: $settings.alwaysShowStripOnDrag)
                     .labelsHidden()
                     .accessibilityLabel(tr("总是显示顶部布局条", "Always show top strip on drag"))
-                    .disabled(app.trigger != .automatic)
+                    .disabled(settings.trigger != .automatic)
             }
             ModaSettingsDivider()
             ModaSettingRow(tr("边缘与四角吸附", "Edge & corner snapping"), "rectangle.dashed", detail: edgeDetail) {
-                Toggle(tr("边缘与四角吸附", "Edge & corner snapping"), isOn: $app.edgeSnapEnabled)
+                Toggle(tr("边缘与四角吸附", "Edge & corner snapping"), isOn: $settings.edgeSnapEnabled)
                     .labelsHidden()
                     .accessibilityLabel(tr("边缘与四角吸附", "Edge & corner snapping"))
                     .disabled(!snapsToEdges)
@@ -175,9 +191,9 @@ private struct LayoutsPreferences: View {
             ModaSettingsDivider()
             ModaSettingRow(tr("空位候选窗口", "Suggestions for open zones"), "rectangle.stack.badge.plus",
                            detail: tr("放好一扇窗口后，推荐其他窗口填入剩余区域。", "After you place a window, suggest others for the remaining zones.")) {
-                ModaMenuPicker(tr("空位候选窗口", "Suggestions for open zones"), selection: $app.fillMode, options: FillMode.allCases) { $0.title }
+                ModaMenuPicker(tr("空位候选窗口", "Suggestions for open zones"), selection: $settings.fillMode, options: FillMode.allCases) { $0.title }
             }
-            if app.fillMode == .previews && !app.screenCaptureAccess {
+            if settings.fillMode == .previews && !access.screenCaptureAccess {
                 HStack(spacing: 10) {
                     Text(tr("缩略图需要录屏权限。授权前显示图标和标题。",
                             "Previews need Screen Recording access. Icons and titles are available now."))
@@ -194,31 +210,31 @@ private struct LayoutsPreferences: View {
             }
             ModaSettingsDivider()
             ModaSettingRow(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"), "exclamationmark.bubble", detail: tr("关闭时自动调整两扇窗口并提示。", "When off, both windows are adjusted automatically.")) {
-                Toggle(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"), isOn: $app.confirmMinSizeAdjustment)
+                Toggle(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"), isOn: $settings.confirmMinSizeAdjustment)
                     .labelsHidden()
                     .accessibilityLabel(tr("最小尺寸冲突时询问", "Ask before adjusting minimum size"))
             }
             ModaSettingsDivider()
             ModaSettingRow(tr("窗口间距", "Window spacing"), "rectangle.split.2x1") {
                 HStack(spacing: 10) {
-                    Text(tr("\(app.gap) 点", "\(app.gap) pt"))
+                    Text(tr("\(settings.gap) 点", "\(settings.gap) pt"))
                         .font(.system(size: 12))
                         .monospacedDigit()
                         .foregroundStyle(ModaTheme.quiet)
-                    Slider(value: Binding(get: { Double(app.gap) }, set: { app.gap = Int($0.rounded()) }), in: 0...32)
+                    Slider(value: Binding(get: { Double(settings.gap) }, set: { settings.gap = Int($0.rounded()) }), in: 0...32)
                         .frame(width: 120)
                         .accessibilityLabel(tr("窗口间距", "Window spacing"))
-                    let preset = SpacingPreset(rawValue: app.gap)
+                    let preset = SpacingPreset(rawValue: settings.gap)
                     ModaMenuPicker(tr("窗口间距预设", "Window spacing presets"), selection: Binding<SpacingPreset?>(
-                        get: { SpacingPreset(rawValue: app.gap) },
-                        set: { if let preset = $0 { app.gap = preset.rawValue } }
+                        get: { SpacingPreset(rawValue: settings.gap) },
+                        set: { if let preset = $0 { settings.gap = preset.rawValue } }
                     ), options: (preset == nil ? [nil] : []) + SpacingPreset.allCases.map(Optional.some)) { $0?.title ?? tr("自定义", "Custom") }
                 }
             }
         }
 
-        if !app.message.isEmpty {
-            Text(app.message)
+        if !access.message.isEmpty {
+            Text(access.message)
                 .font(.system(size: 12))
                 .foregroundStyle(ModaTheme.warning)
                 .fixedSize(horizontal: false, vertical: true)
@@ -227,31 +243,31 @@ private struct LayoutsPreferences: View {
         ExcludedAppsSection(store: app.workspaces, newID: $newExcludedID)
     }
 
-    private var snapsToEdges: Bool { app.trigger.snapsToEdges(alwaysShowStrip: app.alwaysShowStripOnDrag) }
+    private var snapsToEdges: Bool { settings.trigger.snapsToEdges(alwaysShowStrip: settings.alwaysShowStripOnDrag) }
 
     private var automaticOnly: String {
         tr("仅在「拖动时显示布局」设为「自动显示」时可用。", "Available when Show layouts while dragging is set to Automatic.")
     }
 
     private var triggerDetail: String {
-        switch app.trigger {
-        case .automatic where app.alwaysShowStripOnDrag: tr("拖动标题栏时显示布局条。", "Shows the strip while you drag a title bar.")
+        switch settings.trigger {
+        case .automatic where settings.alwaysShowStripOnDrag: tr("拖动标题栏时显示布局条。", "Shows the strip while you drag a title bar.")
         case .automatic: tr("拖到屏幕顶部中间时显示布局条。", "Shows the strip when you drag to the top center of the screen.")
         case .off: tr("拖动窗口时不显示布局条，也不吸附边缘。", "Dragging shows no strip and does not snap to edges.")
-        default: tr("拖动时按住 \(app.trigger.label) 显示布局条。", "Hold \(app.trigger.label) while dragging to show the strip.")
+        default: tr("拖动时按住 \(settings.trigger.label) 显示布局条。", "Hold \(settings.trigger.label) while dragging to show the strip.")
         }
     }
 
     private var edgeDetail: String {
-        if app.trigger != .automatic { return automaticOnly }
-        if app.alwaysShowStripOnDrag {
+        if settings.trigger != .automatic { return automaticOnly }
+        if settings.alwaysShowStripOnDrag {
             return tr("开启「总是显示顶部布局条」时不可用。", "Unavailable while the top strip is always shown.")
         }
         return tr("拖到左右与底边为半屏，四角为四分之一屏，顶边两侧为填满。", "Left, right, and bottom edges give halves, corners give quarters, and the top edge beside the strip fills the screen.")
     }
 
     private var accessButton: String {
-        if AccessPane.current == .protection, app.accessTarget?.bundleIdentifier != nil {
+        if AccessPane.current == .protection, access.accessTarget?.bundleIdentifier != nil {
             return tr("允许访问此 App", "Allow this app")
         }
         return tr("打开系统设置", "Open System Settings")
@@ -260,7 +276,7 @@ private struct LayoutsPreferences: View {
     private var permissionGuide: String {
         let pane = AccessPane.current.title
         if AccessPane.current == .protection {
-            if let name = app.accessTarget?.localizedName, app.accessTarget?.bundleIdentifier != nil {
+            if let name = access.accessTarget?.localizedName, access.accessTarget?.bundleIdentifier != nil {
                 return tr("允许 modaTile 移动「\(name)」的窗口并调整大小。若未弹出提示，在「\(pane)」中添加或选中 modaTile，授权「\(name)」。",
                           "Allow modaTile to move and resize windows in \(name). If no prompt appears, add or select modaTile in \(pane) and allow \(name).")
             }
@@ -337,19 +353,166 @@ private struct GeneralPreferences: View {
     }
 }
 
+struct RunningAppRecord: Equatable, Sendable {
+    var bundleIdentifier: String?
+    var localizedName: String?
+    var processIdentifier: pid_t
+    var isRegular: Bool
+
+    init(bundleIdentifier: String?, localizedName: String?, processIdentifier: pid_t, isRegular: Bool) {
+        self.bundleIdentifier = bundleIdentifier
+        self.localizedName = localizedName
+        self.processIdentifier = processIdentifier
+        self.isRegular = isRegular
+    }
+
+    init(_ app: NSRunningApplication) {
+        self.init(
+            bundleIdentifier: app.bundleIdentifier,
+            localizedName: app.localizedName,
+            processIdentifier: app.processIdentifier,
+            isRegular: app.activationPolicy == .regular
+        )
+    }
+}
+
+struct ExcludedAppChoice: Equatable, Identifiable, Sendable {
+    var id: String { bundleID }
+    let bundleID: String
+    let name: String
+}
+
+enum ExcludedAppSnapshot {
+    static func records(from apps: [NSRunningApplication]) -> [RunningAppRecord] {
+        apps.map(RunningAppRecord.init)
+    }
+
+    static func runningChoices(
+        apps: [RunningAppRecord],
+        excluded: Set<String>,
+        selfPID: pid_t
+    ) -> [ExcludedAppChoice] {
+        var seen = Set<String>()
+        return apps.compactMap { app in
+            guard app.isRegular, app.processIdentifier != selfPID,
+                  let id = app.bundleIdentifier.flatMap(WorkspaceStore.normalizeBundleID),
+                  !excluded.contains(id), seen.insert(id).inserted else { return nil }
+            return ExcludedAppChoice(bundleID: id, name: app.localizedName ?? id)
+        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    static func displayName(bundleID: String, applicationPath: String?, displayNameAtPath: (String) -> String) -> String {
+        applicationPath.map(displayNameAtPath) ?? bundleID
+    }
+
+    static func displayNames(
+        for ids: [String],
+        resolvePath: (String) -> String?,
+        displayNameAtPath: (String) -> String
+    ) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: ids.map { id in
+            (id, displayName(bundleID: id, applicationPath: resolvePath(id), displayNameAtPath: displayNameAtPath))
+        })
+    }
+}
+
+@MainActor
+final class ExcludedAppsCatalog: ObservableObject {
+    @Published private(set) var runningChoices: [ExcludedAppChoice] = []
+    @Published private(set) var displayNames: [String: String] = [:]
+
+    private let loadApps: () -> [RunningAppRecord]
+    private let resolvePath: (String) -> String?
+    private let displayNameAtPath: (String) -> String
+    private let selfPID: pid_t
+    private let notificationCenter: NotificationCenter
+    private var excluded: Set<String> = []
+    private var excludedIDs: [String] = []
+    private var lastRunning: [RunningAppRecord] = []
+    private var observers: [NSObjectProtocol] = []
+    private var subscriptions = Set<AnyCancellable>()
+
+    init(
+        loadApps: @escaping () -> [RunningAppRecord] = {
+            ExcludedAppSnapshot.records(from: NSWorkspace.shared.runningApplications)
+        },
+        resolvePath: @escaping (String) -> String? = { id in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.path
+        },
+        displayNameAtPath: @escaping (String) -> String = { FileManager.default.displayName(atPath: $0) },
+        selfPID: pid_t = getpid(),
+        notificationCenter: NotificationCenter = NSWorkspace.shared.notificationCenter
+    ) {
+        self.loadApps = loadApps
+        self.resolvePath = resolvePath
+        self.displayNameAtPath = displayNameAtPath
+        self.selfPID = selfPID
+        self.notificationCenter = notificationCenter
+    }
+
+    func displayName(for bundleID: String) -> String {
+        displayNames[bundleID] ?? bundleID
+    }
+
+    func start(store: WorkspaceStore) {
+        stop()
+        excludedIDs = store.excludedBundleIDs
+        excluded = store.excludedSet
+        refresh()
+        store.$excludedBundleIDs.dropFirst().sink { [weak self] ids in
+            guard let self else { return }
+            excludedIDs = ids
+            excluded = Set(ids.compactMap(WorkspaceStore.normalizeBundleID))
+            recomputeChoices()
+            refreshDisplayNames()
+        }.store(in: &subscriptions)
+        let names: [NSNotification.Name] = [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+            NSWorkspace.didActivateApplicationNotification,
+        ]
+        observers = names.map { name in
+            notificationCenter.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.refresh() }
+                } else {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { self?.refresh() }
+                    }
+                }
+            }
+        }
+    }
+
+    func stop() {
+        observers.forEach { notificationCenter.removeObserver($0) }
+        observers.removeAll()
+        subscriptions.removeAll()
+    }
+
+    func refresh() {
+        lastRunning = loadApps()
+        recomputeChoices()
+        refreshDisplayNames()
+    }
+
+    private func recomputeChoices() {
+        runningChoices = ExcludedAppSnapshot.runningChoices(apps: lastRunning, excluded: excluded, selfPID: selfPID)
+    }
+
+    private func refreshDisplayNames() {
+        displayNames = ExcludedAppSnapshot.displayNames(
+            for: excludedIDs,
+            resolvePath: resolvePath,
+            displayNameAtPath: displayNameAtPath
+        )
+    }
+}
+
 private struct ExcludedAppsSection: View {
     @ObservedObject var store: WorkspaceStore
     @Binding var newID: String
-
-    private var runningChoices: [(String, String)] {
-        let excluded = store.excludedSet; var seen = Set<String>()
-        return NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.activationPolicy == .regular, app.processIdentifier != getpid(),
-                  let id = app.bundleIdentifier.flatMap(WorkspaceStore.normalizeBundleID),
-                  !excluded.contains(id), seen.insert(id).inserted else { return nil }
-            return (id, app.localizedName ?? id)
-        }.sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
-    }
+    @StateObject private var catalog = ExcludedAppsCatalog()
 
     var body: some View {
         ModaSettingsSection(tr("排除的 App", "Excluded apps"),
@@ -360,9 +523,8 @@ private struct ExcludedAppsSection: View {
                 Button(tr("添加", "Add")) { if store.addExcluded(newID) { newID = "" } }
                     .buttonStyle(ActionStyle(size: .small)).disabled(WorkspaceStore.normalizeBundleID(newID) == nil)
                 Menu(tr("运行中", "Running")) {
-                    let choices = runningChoices
-                    if choices.isEmpty { Text(tr("暂无可添加的 App", "No eligible running apps")) }
-                    else { ForEach(choices, id: \.0) { item in Button(item.1) { _ = store.addExcluded(item.0) } } }
+                    if catalog.runningChoices.isEmpty { Text(tr("暂无可添加的 App", "No eligible running apps")) }
+                    else { ForEach(catalog.runningChoices) { item in Button(item.name) { _ = store.addExcluded(item.bundleID) } } }
                 }.fixedSize()
             }
             if store.excludedBundleIDs.isEmpty {
@@ -372,8 +534,7 @@ private struct ExcludedAppsSection: View {
                 ForEach(store.excludedBundleIDs, id: \.self) { id in
                     ModaSettingsDivider()
                     HStack(spacing: 8) {
-                        let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { FileManager.default.displayName(atPath: $0.path) } ?? id
-                        Text(verbatim: name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                        Text(verbatim: catalog.displayName(for: id)).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                         Text(verbatim: id).font(.system(size: 11)).foregroundStyle(ModaTheme.quiet).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         IconAction(title: tr("移除", "Remove"), symbol: "minus.circle") { store.removeExcluded(id) }
@@ -381,6 +542,8 @@ private struct ExcludedAppsSection: View {
                 }
             }
         }
+        .onAppear { catalog.start(store: store) }
+        .onDisappear { catalog.stop() }
     }
 }
 

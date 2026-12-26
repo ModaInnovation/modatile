@@ -7,7 +7,8 @@ import SwiftUI
 struct OnboardingView: View {
     static var windowTitle: String { tr("欢迎使用 modaTile", "Welcome to modaTile") }
 
-    @ObservedObject var app: TileController
+    let app: TileController
+    @ObservedObject var access: TileAccessState
     let onFinish: () -> Void
 
     @ViewState private var step = 0
@@ -49,7 +50,7 @@ struct OnboardingView: View {
         }
         .frame(width: 560, height: 420)
         .modaAppearance()
-        .onChange(of: app.access) { _, next in
+        .onChange(of: access.access) { _, next in
             if next == .full && step == 0 {
                 withAnimation(.easeOut(duration: 0.16)) {
                     step = 1
@@ -70,7 +71,7 @@ struct OnboardingView: View {
                 )
             }
 
-            if app.access == .full {
+            if access.access == .full {
                 ModaInlineBanner(
                     tone: .success,
                     message: tr("权限已就绪，点击「下一步」继续。", "Access is ready. Click Next to continue.")
@@ -78,7 +79,7 @@ struct OnboardingView: View {
             } else {
                 ModaAccessGuideCard(
                     appName: "modaTile",
-                    access: app.access,
+                    access: access.access,
                     isWaiting: app.permissionMonitor.isPolling,
                     primaryActionTitle: tr("打开系统设置", "Open System Settings"),
                     onPrimaryAction: { _ = app.permissionMonitor.openSettings(.accessibility) }
