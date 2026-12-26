@@ -51,11 +51,28 @@ final class PlacementController {
         var cachedStripGap: CGFloat?
         var cachedStripWidth: CGFloat = 588
         var cachedHasStripContents = false
+        var screens: [Display] = []
+        var lastSampledFrame: CGRect?
 
-        init(start: CGPoint, original: Snapshot, allowPointerDrag: Bool) {
+        init(start: CGPoint, original: Snapshot, allowPointerDrag: Bool, screens: [Display] = []) {
             self.start = start
             self.original = original
             self.allowPointerDrag = allowPointerDrag
+            self.screens = screens
+        }
+
+        func cacheDisplays(_ screens: [Display]) {
+            self.screens = screens
+        }
+
+        func refreshDisplays(_ screens: [Display]) {
+            self.screens = screens
+            cachedStripScreen = nil
+            cachedStripGap = nil
+        }
+
+        func screen(holding point: CGPoint) -> Display? {
+            screens.first { $0.holds(point) }
         }
 
         static func shouldStartDragTracking(from start: CGPoint, to current: CGPoint, threshold: CGFloat = dragThreshold) -> Bool {
@@ -251,8 +268,29 @@ final class PlacementController {
 
     func screenChanged() {
         Display.invalidateMetadataCache()
+        if let drag = activeDrag {
+            drag.refreshDisplays(Display.current())
+            return
+        }
         cancel(forDisplayChange: true)
     }
+
+    func beginDragForTesting(
+        start: CGPoint,
+        original: Snapshot,
+        allowPointerDrag: Bool = false,
+        screens: [Display]
+    ) {
+        cancel()
+        let drag = DragSession(start: start, original: original, allowPointerDrag: allowPointerDrag, screens: screens)
+        sessionState = .dragging(drag)
+    }
+
+    var activeDragScreensForTesting: [Display] {
+        activeDrag?.screens ?? []
+    }
+
+    var isDraggingForTesting: Bool { activeDrag != nil }
 
     func cancel() {
         cancel(forDisplayChange: false)
@@ -844,7 +882,12 @@ final class PlacementController {
                 await self.windows.pointerHitUnavailable(at: resolved.point)
             }
             guard token == sessionToken, NSEvent.pressedMouseButtons & 1 != 0 else { return }
-            let drag = DragSession(start: resolved.point, original: resolved.target, allowPointerDrag: allowPointerDrag)
+            let drag = DragSession(
+                start: resolved.point,
+                original: resolved.target,
+                allowPointerDrag: allowPointerDrag,
+                screens: Display.current()
+            )
             sessionState = .dragging(drag)
             // 仅在位移超过拖拽阈值并确认起拖后才启动 60Hz 采样 Timer。
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
@@ -878,8 +921,9 @@ final class PlacementController {
             return
         }
         guard !drag.checking else { return }
-        let screens = Display.current()
-        guard let screen = screens.first(where: { $0.holds(point) }) else { return }
+        if drag.screens.isEmpty { drag.cacheDisplays(Display.current()) }
+        let screens = drag.screens
+        guard let screen = drag.screen(holding: point) else { return }
         let showsStripImmediately = !trigger.snapsToEdges(alwaysShowStrip: alwaysShowStripOnDrag)
         if drag.engaged {
             // 跨屏时同步更新 drag.display 并清理上一屏残留的 Dock/Edge 预览。
@@ -972,8 +1016,17 @@ final class PlacementController {
             if !drag.engaged {
                 do {
                     let origin = DragOrigin(frame: drag.original.frame, point: drag.start)
-                    guard try await windows.isMoving(drag.original.window, from: origin, pointer: pointer,
-                                                     allowPointerDrag: drag.allowPointerDrag), self.activeDrag === drag else { return }
+                    let probe = await windows.probeMovement(
+                        drag.original.window,
+                        from: origin,
+                        pointer: pointer,
+                        allowPointerDrag: drag.allowPointerDrag,
+                        lastFrame: drag.lastSampledFrame
+                    )
+                    drag.lastSampledFrame = probe.frame
+                    guard !probe.skipped, probe.moving, self.activeDrag === drag else { return }
+                    try await windows.confirmEngage(drag.original.window)
+                    guard self.activeDrag === drag else { return }
                 } catch {
                     guard self.activeDrag === drag else { return }
                     cancel()
@@ -984,6 +1037,7 @@ final class PlacementController {
             let suggestion = await windows.suggestion(last, for: drag.original, on: screen, gap: gap)
             guard self.activeDrag === drag, !drag.cancelled, trigger.held(NSEvent.modifierFlags),
                   NSEvent.pressedMouseButtons & 1 != 0, screen.holds(NSEvent.mouseLocation) else { return }
+            if drag.screens.isEmpty { drag.cacheDisplays(screens) }
             drag.engaged = true
             drag.display = screen
             if showsStripImmediately {
