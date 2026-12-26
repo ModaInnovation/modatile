@@ -53,14 +53,46 @@ struct PlacementHistory {
         originalFrames[key]
     }
 
+    func placedFrame(for key: String) -> CGRect? {
+        placedFrames[key]
+    }
+
     mutating func clearOriginalFrame(for key: String) {
         originalFrames.removeValue(forKey: key)
+        evictUnreferencedFrames()
     }
 
     // 普通自由拖拽严禁污染布局撤销栈；同时清除旧原始尺寸，让下次贴边重新记住当前自由态。
     mutating func recordFreeDrag(windowKey: String) {
         originalFrames.removeValue(forKey: windowKey)
         continuation = nil
+        evictUnreferencedFrames()
+    }
+
+    static func frameKeys(for item: Placement) -> [String] {
+        var keys = [windowKey(for: item.before)]
+        if let id = item.before.desktopID { keys.append("cg:\(id)") }
+        if let id = item.desktopID { keys.append("cg:\(id)") }
+        return keys
+    }
+
+    func retainedFrameKeys() -> Set<String> {
+        var keys = Set<String>()
+        for entry in undoStack {
+            for item in entry.placements {
+                keys.formUnion(Self.frameKeys(for: item))
+            }
+        }
+        for item in group {
+            keys.formUnion(Self.frameKeys(for: item))
+        }
+        return keys
+    }
+
+    mutating func evictUnreferencedFrames() {
+        let retained = retainedFrameKeys()
+        originalFrames = originalFrames.filter { retained.contains($0.key) }
+        placedFrames = placedFrames.filter { retained.contains($0.key) }
     }
 
     mutating func record(_ placements: [Placement], as kind: Kind, continuing board: Board? = nil, zone: CGRect? = nil) {
@@ -91,6 +123,7 @@ struct PlacementHistory {
         if undoStack.count > Self.maxUndoDepth {
             undoStack.removeFirst(undoStack.count - Self.maxUndoDepth)
         }
+        evictUnreferencedFrames()
         continuation = nil
         if let last, last.desktopID != nil, let board, board.zones.count > 1,
            let index = board.zones.firstIndex(where: { $0.display == last.display && $0.frame == zone }) {
@@ -101,6 +134,7 @@ struct PlacementHistory {
     mutating func finishUndo(failures: [Int: WindowProblem] = [:]) {
         guard let top = undoStack.popLast() else {
             continuation = nil
+            evictUnreferencedFrames()
             return
         }
         if top.kind != .placement, failures.isEmpty {
@@ -119,28 +153,8 @@ struct PlacementHistory {
         }
         if !remaining.isEmpty {
             undoStack.append(UndoEntry(placements: remaining, kind: top.kind))
-        } else {
-            // 仅当 undoStack 中不再存在引用该窗口的剩余条目时，才清除 originalFrames。
-            let retainedKeys: Set<String> = Set(undoStack.flatMap { entry in
-                entry.placements.flatMap { item -> [String] in
-                    var keys = [Self.windowKey(for: item.before)]
-                    if let id = item.desktopID { keys.append("cg:\(id)") }
-                    return keys
-                }
-            })
-            for item in top.placements {
-                let key = Self.windowKey(for: item.before)
-                if !retainedKeys.contains(key) {
-                    originalFrames.removeValue(forKey: key)
-                }
-                if let id = item.desktopID {
-                    let cgKey = "cg:\(id)"
-                    if !retainedKeys.contains(cgKey) {
-                        originalFrames.removeValue(forKey: cgKey)
-                    }
-                }
-            }
         }
+        evictUnreferencedFrames()
         continuation = nil
     }
 

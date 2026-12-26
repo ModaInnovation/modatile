@@ -45,6 +45,60 @@ struct DesktopWindow {
     }
 }
 
+enum WindowEnumeration {
+    static let scanConcurrencyLimit = 6
+
+    static let scanAttributes = AXAttributeBatch.frameAttributes + AXAttributeBatch.checkAttributes
+
+    static func desktopSnapshot() -> [DesktopWindow] {
+        DesktopWindow.current()
+    }
+
+    static func visibleWindows(
+        from snapshot: [DesktopWindow],
+        on screens: [Display],
+        display: Display? = nil
+    ) -> [DesktopWindow] {
+        snapshot.filter { item in
+            guard let owner = Display.containing(item.frame, in: screens) else { return false }
+            return display == nil || owner == display
+        }
+    }
+
+    static func indexMap(for visible: [DesktopWindow]) -> [CGWindowID: Int] {
+        var visibleByID: [CGWindowID: Int] = [:]
+        visibleByID.reserveCapacity(visible.count)
+        for (index, item) in visible.enumerated() {
+            visibleByID[item.id] = index
+        }
+        return visibleByID
+    }
+
+    static func standardFrame(from values: [String: CFTypeRef]) -> CGRect? {
+        guard WindowService.isStandardWindow(
+            role: AXAttributeBatch.stringValue(values[kAXRoleAttribute]),
+            subrole: AXAttributeBatch.stringValue(values[kAXSubroleAttribute])
+        ) else { return nil }
+        return AXAttributeBatch.frame(from: values)
+    }
+
+    static func validateScanAttributes(
+        _ values: [String: CFTypeRef],
+        canMove: @autoclosure () -> Bool,
+        canResize: @autoclosure () -> Bool
+    ) throws {
+        try WindowService.validateWindowAttributes(
+            fullScreen: AXAttributeBatch.boolValue(values["AXFullScreen"]),
+            role: AXAttributeBatch.stringValue(values[kAXRoleAttribute]),
+            subrole: AXAttributeBatch.stringValue(values[kAXSubroleAttribute]),
+            minimized: AXAttributeBatch.boolValue(values[kAXMinimizedAttribute]),
+            modal: AXAttributeBatch.boolValue(values[kAXModalAttribute]),
+            canMove: canMove(),
+            canResize: canResize()
+        )
+    }
+}
+
 extension Array where Element == DesktopWindow {
     func uniqueID(for snapshot: Snapshot) -> CGWindowID? {
         let matches = filter { $0.matches(snapshot.window, frame: snapshot.frame) }
@@ -127,11 +181,14 @@ extension WindowService {
             try Task.checkCancellation()
             let ref = WindowRef(element: element)
             guard main.map({ ref != $0 }) ?? true else { return nil }
-            guard Self.isStandardWindow(role: element.attribute(kAXRoleAttribute) as? String,
-                                        subrole: element.attribute(kAXSubroleAttribute) as? String),
-                  let frame = element.frame,
+            let values = element.copyAttributes(WindowEnumeration.scanAttributes)
+            guard let frame = WindowEnumeration.standardFrame(from: values),
                   let index = visible.index(for: ref, frame: frame, byID: visibleByID),
-                  (try? check(element)) != nil else { return nil }
+                  (try? WindowEnumeration.validateScanAttributes(
+                    values,
+                    canMove: element.canWrite(kAXPositionAttribute),
+                    canResize: element.canWrite(kAXSizeAttribute)
+                  )) != nil else { return nil }
             var snapshot = Snapshot(window: ref, frame: frame)
             snapshot.desktopID = visible[index].pid == ref.pid ? visible[index].id : visible.resolveID(for: ref, frame: frame)
             return (index, snapshot)
@@ -142,15 +199,9 @@ extension WindowService {
                     excludedBundleIDs: Set<String> = []) async throws -> WindowList {
         let normalizedExcluded = Set(excludedBundleIDs.compactMap(WorkspaceStore.normalizeBundleID))
         try await validate(main)
-        let visible = DesktopWindow.current().filter { item in
-            guard let owner = Display.containing(item.frame, in: screens) else { return false }
-            return display == nil || owner == display
-        }
-        var visibleByID: [CGWindowID: Int] = [:]
-        visibleByID.reserveCapacity(visible.count)
-        for (index, item) in visible.enumerated() {
-            visibleByID[item.id] = index
-        }
+        let desktop = WindowEnumeration.desktopSnapshot()
+        let visible = WindowEnumeration.visibleWindows(from: desktop, on: screens, display: display)
+        let visibleByID = WindowEnumeration.indexMap(for: visible)
         let access = AccessibilityAccess.current()
         var seen = Set<pid_t>()
         let pids = visible.map(\.pid).filter { seen.insert($0).inserted }
@@ -159,7 +210,7 @@ extension WindowService {
         try await withThrowingTaskGroup(of: [(Int, Snapshot)].self) { group in
             for (offset, pid) in pids.enumerated() {
                 try Task.checkCancellation()
-                if offset >= 6, let batch = try await group.next() {
+                if offset >= WindowEnumeration.scanConcurrencyLimit, let batch = try await group.next() {
                     ordered += batch.map { (index, snapshot) in (index, candidate(snapshot)) }
                 }
                 group.addTask { [self] in
