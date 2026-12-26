@@ -103,7 +103,7 @@ All 21 global shortcuts are customizable in **Settings → Shortcuts** (with one
 
 ### Window Groups, Side-by-Side Comparison & Open-Zone Suggestions
 
-- **Compare two windows** (`⌃⌥T` → `Tab`): Pair your active window with another window on the same display and desktop (including separate documents of the same app), hover to outline candidates, or click **Identify…** for duplicate/untitled windows. Handles minimum-size conflicts automatically or prompts first when **Ask before adjusting minimum size** is enabled.
+- **Compare two windows** (`⌃⌥T` → `Tab`): Pair your active window with another window on the same display and desktop (including separate documents of the same app), preview splits sized for both windows' minimums, hover to outline candidates, or click **Identify…** for duplicate/untitled windows. When placing a second window into a complementary zone via drag or the layout panel, minimum-size conflicts auto-fit both windows by default (or prompt first when **Ask before adjusting minimum size** is enabled).
 - **Multi-window arrangement** (`⌃⌥T` → `L`): Assign multiple windows to zones across templates or display groups (`←`/`→` zones, `↑`/`↓` windows, `Space` assign, `Delete` clear, `[`/`]` switch templates, `Return` apply).
 - **Return to group** (`⌃⌥R`): Brings your most recent multi-window layout or comparison back to the front together and focuses the main window, skipping closed, minimized, inaccessible, or off-desktop windows and letting you pick a replacement main window under **Group windows**.
 - **Optional open-zone suggestions**: Under **Settings → Layouts → Suggestions for open zones** (defaults to **Off**), enable **Icons and titles** or **Window previews** (temporary on-device thumbnails; requires optional Screen Recording access) to populate remaining zones right after placing a window.
@@ -159,9 +159,9 @@ Prefer one place to install and update all Moda apps? Download [Moda Hub](https:
 - **Window access (required)**: Needed to read and move/resize windows across apps. The System Settings pane name depends on your macOS version:
   - **macOS 15 – 26**: **System Settings → Privacy & Security → Accessibility** — enable **modaTile**.
   - **macOS 27.0 – 27.2**: **System Settings → Privacy & Security → Device Control & Data Access** — enable **modaTile**.
-  - **macOS 27.3+**: **System Settings → Privacy & Security → System & App Protection Overrides** — add **modaTile** and choose the apps to allow ([Apple permission documentation](https://support.apple.com/en-us/149699)).
+  - **macOS 27.3+**: **System Settings → Privacy & Security → System & App Protection Override** — add **modaTile** and choose the apps to allow ([Apple permission documentation](https://support.apple.com/en-us/149699)).
 - **Screen Recording (optional)**: Only required if you opt in to **Window previews** thumbnails under **Settings → Layouts → Suggestions for open zones**. Every tiling, template, display-group, and workspace feature works without Screen Recording.
-- **Language & Updates**: Bilingual **English** and **简体中文** UI (follows macOS Preferred Languages or switches manually in **Settings → General**). Sparkle checks for signed updates daily by default (**Check for Updates…** in the menu bar or **Settings → Updates**).
+- **Language & Updates**: Bilingual **English** and **简体中文** UI (follows macOS Preferred Languages or switches manually in **Settings → General**). Sparkle checks for signed updates daily by default (**Updates** in the menu bar popover or **Settings → Updates**).
 
 ## Build from Source, Privacy & License
 
