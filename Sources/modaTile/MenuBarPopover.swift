@@ -15,7 +15,7 @@ enum MenuBarPopoverHosting {
             return existing
         }
         let host = NSHostingController(rootView: rootView)
-        // 弹窗铺满到箭头后，显示前就要知道尺寸，否则位置和箭头会偏。
+        // 显示前就要知道尺寸，否则位置和箭头会偏。
         host.sizingOptions = .preferredContentSize
         return host
     }

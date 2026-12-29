@@ -169,7 +169,8 @@ struct SwiftUIStateTests {
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { preference.mode = original; defaults.removePersistentDomain(forName: domain) }
         let controller = TileController(defaults: defaults)
-        let window = NSWindow(contentRect: CGRect(x: 600, y: 900, width: 40, height: 24), styleMask: .borderless, backing: .buffered, defer: false)
+        let visible = try #require(NSScreen.screens.first).visibleFrame
+        let window = NSWindow(contentRect: CGRect(x: visible.midX, y: visible.maxY - 24, width: 40, height: 24), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let button = NSButton(frame: CGRect(x: 0, y: 0, width: 40, height: 24))
@@ -188,6 +189,13 @@ struct SwiftUIStateTests {
             // 居中挂在按钮正下方，箭头才会对准按钮。
             #expect(abs(panel.frame.midX - window.frame.midX) < 20)
             #expect(panel.frame.maxY <= window.frame.maxY + 30)
+            // 底色盖住整个外框（含箭头），内容四周留白一致。
+            let frame = try #require(content.superview)
+            let box = try #require(frame.subviews.compactMap { $0 as? NSBox }.first)
+            #expect(frame.subviews.filter { $0 is NSBox }.count == 1)
+            #expect(box.frame == frame.bounds)
+            #expect(abs(content.frame.minX - (frame.bounds.width - content.frame.maxX)) <= 1)
+            #expect(!popover.hasFullSizeContent)
             let bitmap = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
             content.cacheDisplay(in: content.bounds, to: bitmap)
             // 左边距中部没有文字和控件，只有底色。

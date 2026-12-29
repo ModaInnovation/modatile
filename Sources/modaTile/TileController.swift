@@ -356,8 +356,6 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             let next = NSPopover()
             next.behavior = .transient
             next.animates = true
-            // 内容铺满到箭头，由 MenuBarPopoverView 画不透明底色。
-            next.hasFullSizeContent = true
             next.delegate = self
             self.popover = next
             return next
@@ -379,6 +377,16 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             panel.contentViewController = host
         }
         panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        // 底色铺在弹窗外框上，连箭头一起盖住；弹窗会复用，只加一次。
+        // 不能用 hasFullSizeContent：发布包按旧版 SDK 标记，系统会多算一圈边距。
+        if let frame = host.view.superview, !frame.subviews.contains(where: { $0 is NSBox }) {
+            let base = NSBox(frame: frame.bounds)
+            base.boxType = .custom
+            base.borderWidth = 0
+            base.fillColor = ModaTheme.nsCanvas
+            base.autoresizingMask = [.width, .height]
+            frame.addSubview(base, positioned: .below, relativeTo: host.view)
+        }
         panel.contentViewController?.view.window?.makeKey()
     }
 
