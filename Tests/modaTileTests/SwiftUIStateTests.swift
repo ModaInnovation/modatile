@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import ModaAppCore
 import Testing
 @testable import modaTile
 
@@ -158,6 +159,44 @@ struct SwiftUIStateTests {
         let reused = MenuBarPopoverHosting.controller(reusing: host, rootView: secondView)
         #expect(reused === host)
         #expect(reused.rootView.sessionID == secondID)
+    }
+
+    /// 弹窗底色要跟应用自己的外观，不能跟菜单栏，也不能透出后面的颜色；弹窗会复用，切换外观后要跟着变。
+    @Test @MainActor func popoverFollowsAppAppearanceInsteadOfMenuBar() async throws {
+        _ = NSApplication.shared
+        let preference = ModaAppearancePreference.shared, original = preference.mode
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { preference.mode = original; defaults.removePersistentDomain(forName: domain) }
+        let controller = TileController(defaults: defaults)
+        let window = NSWindow(contentRect: CGRect(x: 600, y: 900, width: 40, height: 24), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let button = NSButton(frame: CGRect(x: 0, y: 0, width: 40, height: 24))
+        window.contentView?.addSubview(button)
+        window.orderFrontRegardless()
+        for (mode, menuBar) in [(ModaAppearanceMode.light, NSAppearance.Name.darkAqua), (.dark, .aqua)] {
+            preference.mode = mode
+            preference.applyToApplication()
+            window.appearance = NSAppearance(named: menuBar)
+            controller.togglePopover(button)
+            let popover = try #require(controller.popover)
+            try await Task.sleep(for: .milliseconds(500))
+            let content = try #require(popover.contentViewController?.view)
+            let panel = try #require(content.window)
+            #expect(panel.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == mode.nsAppearanceName)
+            // 居中挂在按钮正下方，箭头才会对准按钮。
+            #expect(abs(panel.frame.midX - window.frame.midX) < 20)
+            #expect(panel.frame.maxY <= window.frame.maxY + 30)
+            let bitmap = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            // 左边距中部没有文字和控件，只有底色。
+            let base = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 50, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+            #expect(base.alphaComponent > 0.99)
+            #expect(mode == .light ? base.brightnessComponent > 0.9 : base.brightnessComponent < 0.2)
+            controller.togglePopover(button)
+            for _ in 0..<20 where popover.isShown { try await Task.sleep(for: .milliseconds(100)) }
+        }
     }
 }
 

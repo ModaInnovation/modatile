@@ -125,7 +125,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
     private lazy var placement = PlacementController(templates: templates)
     private var status: NSStatusItem?
-    private var popover: NSPopover?
+    private(set) var popover: NSPopover?
     private var popoverHost: NSHostingController<MenuBarPopoverView>?
     private var afterPopoverClose: (() -> Void)?
     private var lastExternalApp: NSRunningApplication?
@@ -346,7 +346,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         return nil
     }
 
-    @objc private func togglePopover(_ sender: NSStatusBarButton) {
+    @objc func togglePopover(_ sender: NSView) {
         if let popover, popover.isShown {
             popover.performClose(sender)
             return
@@ -356,10 +356,14 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             let next = NSPopover()
             next.behavior = .transient
             next.animates = true
+            // 内容铺满到箭头，由 MenuBarPopoverView 画不透明底色。
+            next.hasFullSizeContent = true
             next.delegate = self
             self.popover = next
             return next
         }()
+        // 不指定时会沿用菜单栏的深浅，与内容配色对不上。弹窗会复用，每次打开都要更新。
+        panel.appearance = NSApp.effectiveAppearance
         let view = MenuBarPopoverView(app: self, targetApp: targetApp, sessionID: UUID()) { [weak self, weak panel] completion in
             self?.afterPopoverClose = completion
             panel?.performClose(nil)

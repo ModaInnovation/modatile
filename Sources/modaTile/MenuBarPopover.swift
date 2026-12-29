@@ -14,7 +14,10 @@ enum MenuBarPopoverHosting {
             existing.rootView = rootView
             return existing
         }
-        return NSHostingController(rootView: rootView)
+        let host = NSHostingController(rootView: rootView)
+        // 弹窗铺满到箭头后，显示前就要知道尺寸，否则位置和箭头会偏。
+        host.sizingOptions = .preferredContentSize
+        return host
     }
 }
 
@@ -252,9 +255,8 @@ struct MenuBarPopoverView: View {
         .padding(12)
         .frame(width: 286)
         .id(sessionID)
-        .background {
-            ModaVisualEffectView(material: .popover, blendingMode: .behindWindow, state: .active, cornerRadius: 12)
-        }
+        // 半透明底会透出后面的颜色，浅色模式下可能变成深灰，文字看不清。
+        .background(ModaTheme.canvas)
         .foregroundStyle(ModaTheme.ink)
         .tint(ModaTheme.accent)
         .modaAppearance()
