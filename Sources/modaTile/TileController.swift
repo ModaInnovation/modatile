@@ -125,7 +125,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     }
     private lazy var placement = PlacementController(templates: templates)
     private var status: NSStatusItem?
-    private var popover: NSPopover?
+    private(set) var popover: NSPopover?
     private var popoverHost: NSHostingController<MenuBarPopoverView>?
     private var afterPopoverClose: (() -> Void)?
     private var lastExternalApp: NSRunningApplication?
@@ -346,7 +346,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         return nil
     }
 
-    @objc private func togglePopover(_ sender: NSStatusBarButton) {
+    @objc func togglePopover(_ sender: NSView) {
         if let popover, popover.isShown {
             popover.performClose(sender)
             return
@@ -360,6 +360,8 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             self.popover = next
             return next
         }()
+        // 不指定时会沿用菜单栏的深浅，与内容配色对不上。弹窗会复用，每次打开都要更新。
+        panel.appearance = NSApp.effectiveAppearance
         let view = MenuBarPopoverView(app: self, targetApp: targetApp, sessionID: UUID()) { [weak self, weak panel] completion in
             self?.afterPopoverClose = completion
             panel?.performClose(nil)
@@ -375,6 +377,16 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
             panel.contentViewController = host
         }
         panel.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        // 底色铺在弹窗外框上，连箭头一起盖住；弹窗会复用，只加一次。
+        // 不能用 hasFullSizeContent：发布包按旧版 SDK 标记，系统会多算一圈边距。
+        if let frame = host.view.superview, !frame.subviews.contains(where: { $0 is NSBox }) {
+            let base = NSBox(frame: frame.bounds)
+            base.boxType = .custom
+            base.borderWidth = 0
+            base.fillColor = ModaTheme.nsCanvas
+            base.autoresizingMask = [.width, .height]
+            frame.addSubview(base, positioned: .below, relativeTo: host.view)
+        }
         panel.contentViewController?.view.window?.makeKey()
     }
 
