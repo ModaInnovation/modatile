@@ -53,6 +53,10 @@ struct Wave3BTests {
         let domain = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
+        // modaBar uses ⌃⌥F for search, and only one running app can hold it.
+        let modaBarSearch = KeyCombo(code: UInt32(kVK_ANSI_F), modifiers: UInt32(controlKey | optionKey), name: "F")
+        #expect(Action.allCases.allSatisfy { $0.standard.id != modaBarSearch.id })
+        #expect(Set(Action.allCases.map(\.standard.id)).count == Action.allCases.count)
         let existing: [Action: KeyCombo] = [.leftHalf: Action.firstThird.standard, .centerThird: Action.center.standard]
         defaults.set(try JSONEncoder().encode(existing), forKey: "shortcuts")
         let keys = Shortcuts.makeModaTile(defaults: defaults)
