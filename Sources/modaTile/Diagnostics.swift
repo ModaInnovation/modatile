@@ -113,6 +113,16 @@ enum TileDiagnostics {
         supportEmail: FeedbackConfig.defaultSupportEmail
     )
 
+    // 切换输入法、唤醒都会重新注册快捷键，同一个占用只记一次，避免冲掉其他记录。
+    @MainActor
+    static func hotKeyFailureHandler(center: DiagnosticCenter) -> (Action?, KeyCombo?, HotKeyFailureReason) -> Void {
+        var seen = Set<String>()
+        return { action, combo, reason in
+            guard seen.insert("\(action?.rawValue ?? "")|\(combo?.display ?? "")|\(reason)").inserted else { return }
+            recordHotKeyFailure(center: center, action: action, combo: combo, reason: reason)
+        }
+    }
+
     static func recordHotKeyFailure(
         center: DiagnosticCenter,
         action: Action?,

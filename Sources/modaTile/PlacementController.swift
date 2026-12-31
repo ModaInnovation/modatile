@@ -1,5 +1,7 @@
 import AppKit
 import ModaAppCore
+import ModaDiagnostics
+import ModaPermissions
 
 enum Trigger: String, CaseIterable {
     case automatic, shift, control, command, off
@@ -53,6 +55,14 @@ final class PlacementController {
         var cachedHasStripContents = false
         var screens: [Display] = []
         var lastSampledFrame: CGRect?
+        var trace: DiagnosticSession?
+        var outcome = Outcome.notEngaged
+        var probes = 0
+
+        // 写进诊断日志，用来判断拖动停在了哪一步。
+        enum Outcome: String {
+            case notEngaged = "not_engaged", interrupted, cancelled, free, edge, zone, tile
+        }
 
         init(start: CGPoint, original: Snapshot, allowPointerDrag: Bool, screens: [Display] = []) {
             self.start = start
@@ -107,6 +117,7 @@ final class PlacementController {
     }
 
     let templates: Templates
+    private let diagnostics: DiagnosticCenter
     private let windows = WindowService()
     private let dockPanel = SnapDockPanel()
     private let pickerPanel = QuickPickerPanel()
@@ -174,8 +185,9 @@ final class PlacementController {
     var canContinue: Bool { history.continuation != nil && !isApplying }
     var needsMain: Bool { history.needsMain && canRecall }
 
-    init(templates: Templates) {
+    init(templates: Templates, diagnostics: DiagnosticCenter = .shared) {
         self.templates = templates
+        self.diagnostics = diagnostics
         dockPanel.contentsFor = { [weak self] screen in
             guard let self else { return StripContents() }
             return templates.strip(on: screen, screens: Display.current(), gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
@@ -210,6 +222,10 @@ final class PlacementController {
         sessionToken &+= 1
         lastCancellationWasDisplayChange = forDisplayChange
         if clearQueue { pendingDirectActions.removeAll() }
+        if let drag = activeDrag {
+            drag.trace?.record("finished", fields: ["outcome": drag.outcome.rawValue, "probes": String(drag.probes)])
+            drag.trace?.stop()
+        }
         sessionState = next
         switch next {
         case .idle:
@@ -283,6 +299,17 @@ final class PlacementController {
     ) {
         cancel()
         let drag = DragSession(start: start, original: original, allowPointerDrag: allowPointerDrag, screens: screens)
+        beginDrag(drag)
+    }
+
+    // 只记开关、数量和结果，不记窗口标题和 App 名称。
+    private func beginDrag(_ drag: DragSession) {
+        let trace = DiagnosticSession(center: diagnostics, category: "drag")
+        trace.record("started", fields: [
+            "trigger": trigger.rawValue, "alwaysStrip": String(alwaysShowStripOnDrag),
+            "edgeSnap": String(edgeSnapEnabled), "displays": String(drag.screens.count),
+        ])
+        drag.trace = trace
         sessionState = .dragging(drag)
     }
 
@@ -581,6 +608,9 @@ final class PlacementController {
     }
 
     private func report(_ error: Error, on display: Display? = nil, app: NSRunningApplication? = nil, drag: Bool = false) {
+        diagnostics.warning(category: "placement", event: "failed", fields: [
+            "reason": (error as? WindowProblem).map { String(describing: $0) } ?? "other", "drag": String(drag),
+        ])
         if let problem = error as? WindowProblem, problem == .permission { needsAccess?(app); return }
         var message = error.localizedDescription
         if drag, let combo = layoutShortcut?() { message += tr("可试试 \(combo)。", " Try \(combo).") }
@@ -874,10 +904,21 @@ final class PlacementController {
             } else {
                 resolved = nil
             }
-            guard let resolved, token == sessionToken,
-                  NSEvent.pressedMouseButtons & 1 != 0 else { return }
+            guard let resolved else {
+                // 只记起点像标题栏却认不出窗口的情况，选文字、拖文件不算。
+                if let front = WindowService.frontDesktopWindow(at: axStart, in: DesktopWindow.current()),
+                   DragOrigin(frame: front.frame, point: axStart).onTitleBar {
+                    diagnostics.info(category: "drag", event: "window_missed",
+                                     fields: ["access": AccessibilityAccess.current().diagnosticValue])
+                }
+                return
+            }
+            guard token == sessionToken, NSEvent.pressedMouseButtons & 1 != 0 else { return }
             let bundleID = NSRunningApplication(processIdentifier: resolved.target.window.pid)?.bundleIdentifier
-            guard !isExcluded(bundleID) else { return }
+            guard !isExcluded(bundleID) else {
+                diagnostics.info(category: "drag", event: "skipped_excluded")
+                return
+            }
             let allowPointerDrag = await Self.shouldAllowPointerDrag(bundleIdentifier: bundleID) {
                 await self.windows.pointerHitUnavailable(at: resolved.point)
             }
@@ -888,7 +929,7 @@ final class PlacementController {
                 allowPointerDrag: allowPointerDrag,
                 screens: Display.current()
             )
-            sessionState = .dragging(drag)
+            beginDrag(drag)
             // 仅在位移超过拖拽阈值并确认起拖后才启动 60Hz 采样 Timer。
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.sample() }
@@ -992,6 +1033,7 @@ final class PlacementController {
                             let suggestion = last.flatMap { $0.tile.pair }
                             _ = dockPanel.present(on: screen, gap: gap, suggestion: suggestion)
                             drag.startedUnderPanel = false
+                            drag.trace?.record("strip_shown")
                         }
                         dockPanel.track(point)
                     case .tile(let tile):
@@ -1024,6 +1066,7 @@ final class PlacementController {
         Task { [self] in
             defer { drag.checking = false }
             if !drag.engaged {
+                drag.probes += 1
                 do {
                     let origin = DragOrigin(frame: drag.original.frame, point: drag.start)
                     let probe = await windows.probeMovement(
@@ -1050,6 +1093,11 @@ final class PlacementController {
             if drag.screens.isEmpty { drag.cacheDisplays(screens) }
             drag.engaged = true
             drag.display = screen
+            let firstEngage = drag.outcome == .notEngaged
+            drag.outcome = .interrupted
+            defer {
+                if firstEngage { drag.trace?.record("engaged", fields: ["strip": dockPanel.isVisible ? "visible" : "hidden"]) }
+            }
             if showsStripImmediately {
                 guard dockPanel.present(on: screen, gap: gap, suggestion: suggestion) else {
                     drag.startedUnderPanel = false
@@ -1082,6 +1130,7 @@ final class PlacementController {
             return
         }
         if drag.cancelled {
+            drag.outcome = .cancelled
             cancel()
             restore(drag.original)
             return
@@ -1089,6 +1138,7 @@ final class PlacementController {
         if let edgeTile = drag.edgeTile, let screen = drag.display, drag.engaged, trigger.held(flags),
            !(dockPanel.isVisible && dockPanel.frame.contains(point)) {
             let pair = last?.tile.pair == edgeTile ? last : nil
+            drag.outcome = .edge
             cancel()
             apply(drag.original, tile: edgeTile, screen: screen, afterDrag: true, pair: pair)
             return
@@ -1099,6 +1149,7 @@ final class PlacementController {
             return
         }
         if let hit = dockPanel.zone(at: point) {
+            drag.outcome = .zone
             let board = templates.boards(on: hit.zone.display, screens: Display.current(), gap: gap,
                                          separateSpaces: NSScreen.screensHaveSeparateSpaces).first { $0.id == hit.boardID }
             placeZones([Assignment(snapshot: drag.original, zone: hit.zone)], afterDrag: true, board: board)
@@ -1107,6 +1158,7 @@ final class PlacementController {
         let tile = dockPanel.tile(at: point)
         let pair = last?.tile.pair == tile ? last : nil
         if let tile {
+            drag.outcome = .tile
             cancel()
             apply(drag.original, tile: tile, screen: screen, afterDrag: true, pair: pair)
         } else {
@@ -1116,6 +1168,7 @@ final class PlacementController {
 
     private func recordFreeDrag(_ drag: DragSession) {
         let original = drag.original
+        if drag.engaged { drag.outcome = .free }
         cancel()
         let expectedToken = sessionToken
         Task { [self] in
