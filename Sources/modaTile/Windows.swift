@@ -427,8 +427,21 @@ actor WindowService {
         return lastFrame == currentFrame
     }
 
-    func underPointer(_ point: CGPoint, titleBarOnly: Bool = true) -> Snapshot? {
-        let desktop = DesktopWindow.current()
+    // 查找期间窗口可能已被拖走。起拖时的列表里有它，就以那时的位置为起点。
+    nonisolated static func dragStartFrame(_ frame: CGRect, id: CGWindowID?, in desktop: [DesktopWindow]) -> CGRect {
+        guard let start = desktop.first(where: { $0.id == id })?.frame, start.size.matches(frame.size) else { return frame }
+        return start
+    }
+
+    // 查找慢时原窗口已经移开，命中的会是后面露出来的窗口或桌面。不在列表里的标准窗口是浮在上层的面板，保留命中结果。
+    nonisolated static func dragHitWasBehind(_ id: CGWindowID?, isStandard: Bool, at point: CGPoint, in desktop: [DesktopWindow]) -> Bool {
+        guard let front = frontDesktopWindow(at: point, in: desktop), front.id != id else { return false }
+        return !isStandard || desktop.contains { $0.id == id }
+    }
+
+    // dragStart 是起拖那一刻的窗口列表，只有拖动时传入。
+    func underPointer(_ point: CGPoint, titleBarOnly: Bool = true, dragStart: [DesktopWindow]? = nil) -> Snapshot? {
+        let desktop = dragStart ?? DesktopWindow.current()
         let root: AXUIElement
         switch AccessibilityAccess.current() {
         case .basic: return nil
@@ -452,24 +465,35 @@ actor WindowService {
             },
             fallback: { windowMatchingDesktopFrame(at: point, desktop: desktop) }
         )
-        guard let window else { return nil }
+        guard var window else { return nil }
+        func isStandard(_ element: AXUIElement) -> Bool {
+            Self.isStandardWindow(
+                role: element.attribute(kAXRoleAttribute) as? String,
+                subrole: element.attribute(kAXSubroleAttribute) as? String
+            )
+        }
+        var standard = isStandard(window)
+        if let dragStart,
+           Self.dragHitWasBehind(AXWindowIdentifier.windowID(for: window), isStandard: standard, at: point, in: dragStart) {
+            // 第一次联系某个 App 可能超时。宁可返回空让调用方再查一次，也不能认错窗口。
+            guard let dragged = windowMatchingDesktopFrame(at: point, desktop: dragStart) else { return nil }
+            window = dragged
+            standard = true
+        }
         let pid = window.processIdentifier
-        guard pid != getpid(),
-              Self.isStandardWindow(
-                  role: window.attribute(kAXRoleAttribute) as? String,
-                  subrole: window.attribute(kAXSubroleAttribute) as? String
-              ),
-              let frame = window.frame,
-              !titleBarOnly || DragOrigin(frame: frame, point: point).onTitleBar
+        guard pid != getpid(), standard,
+              let reported = window.frame else { return nil }
+        let ref = WindowRef(element: window)
+        let id = Self.desktopID(for: Snapshot(window: ref, frame: reported), at: point, in: desktop)
+        let frame = dragStart.map { Self.dragStartFrame(reported, id: id, in: $0) } ?? reported
+        guard !titleBarOnly || DragOrigin(frame: frame, point: point).onTitleBar
                   || (hitUnavailable
                       && AppDragQuirks.allowsFallbackDrag(
                           bundleIdentifier: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
                           frame: frame,
                           point: point
                       )) else { return nil }
-        var snapshot = Snapshot(window: WindowRef(element: window), frame: frame)
-        snapshot.desktopID = Self.desktopID(for: snapshot, at: point, in: desktop)
-        return snapshot
+        return Snapshot(window: ref, frame: frame, desktopID: id)
     }
 
     private func windowMatchingDesktopFrame(at point: CGPoint, desktop: [DesktopWindow]) -> AXUIElement? {
@@ -499,13 +523,13 @@ actor WindowService {
     }
 
     func probeMovement(
-        _ window: WindowRef,
+        _ target: Snapshot,
         from start: DragOrigin,
         pointer: CGPoint,
         allowPointerDrag: Bool = false,
         lastFrame: CGRect?
     ) -> MovementProbe {
-        let frame = window.element.frame
+        let frame = target.desktopID.flatMap(DesktopWindow.frame(of:)) ?? target.window.element.frame
         if Self.shouldSkipRedundantMovementProbe(
             lastFrame: lastFrame,
             currentFrame: frame,

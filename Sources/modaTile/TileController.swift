@@ -123,7 +123,8 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
     var editorArea: CGRect {
         settings?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
     }
-    private lazy var placement = PlacementController(templates: templates)
+    private lazy var placement = PlacementController(templates: templates, diagnostics: diagnostics)
+    private var diagnosticRun: DiagnosticRun?
     private var status: NSStatusItem?
     private(set) var popover: NSPopover?
     private var popoverHost: NSHostingController<MenuBarPopoverView>?
@@ -246,12 +247,11 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         guard launch.claimInstance(onReopenFailure: { [diagnostics] error in
             TileDiagnostics.recordReopenFailure(center: diagnostics, error: error)
         }) else { exit(0) }
+        diagnosticRun = DiagnosticRun(center: diagnostics)
 
         ModaAppearancePreference.shared.applyToApplication()
         UpdateCenter.shared.onEvent = diagnostics.updateEventHandler()
-        shortcuts.onFailure = { [diagnostics] action, combo, reason in
-            TileDiagnostics.recordHotKeyFailure(center: diagnostics, action: action, combo: combo, reason: reason)
-        }
+        shortcuts.onFailure = TileDiagnostics.hotKeyFailureHandler(center: diagnostics)
         syncDiagnosticSnapshot()
         diagnostics.info(category: "app", event: "launched")
 
@@ -579,6 +579,7 @@ final class TileController: NSObject, ObservableObject, NSApplicationDelegate, N
         permissionMonitor.stopPolling()
         placement.stop()
         shortcuts.stop()
+        diagnosticRun?.finish()
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }

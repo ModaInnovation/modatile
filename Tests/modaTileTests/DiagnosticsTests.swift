@@ -1,3 +1,4 @@
+import ApplicationServices
 import Carbon.HIToolbox
 import Foundation
 import ModaDiagnostics
@@ -94,6 +95,37 @@ struct DiagnosticsTests {
         #expect(!markdown.contains("alice@example.com"))
         #expect(markdown.contains("Custom templates: 2"))
         #expect(DiagnosticRedactor.detectSensitiveLeak(in: markdown, home: "/Users/alice") == nil)
+    }
+
+    @Test @MainActor func dragsLeaveATraceAndRepeatedHotKeyFailuresDoNotFloodTheLog() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("modatile-trace-\(UUID().uuidString)", isDirectory: true)
+        let domain = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer {
+            defaults.removePersistentDomain(forName: domain)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let center = DiagnosticCenter(directoryURL: folder, fileName: "trace.log", appName: "modaTile", homeDirectory: "/Users/alice")
+        let controller = PlacementController(templates: Templates(defaults: defaults), diagnostics: center)
+        let window = WindowRef(element: AXUIElementCreateApplication(getpid()))
+        controller.beginDragForTesting(
+            start: CGPoint(x: 120, y: 100),
+            original: Snapshot(window: window, frame: CGRect(x: 80, y: 80, width: 640, height: 480)),
+            screens: []
+        )
+        controller.cancel()
+        controller.cancel()
+        let drags = center.recentEntries(category: "drag")
+        #expect(drags.map(\.event) == ["started", "finished"])
+        #expect(drags.last?.fields["outcome"] == "not_engaged")
+        #expect(Set(drags.compactMap { $0.fields["traceID"] }).count == 1)
+        #expect(center.recentEntries(category: "runtime").map(\.event) == ["activity_finished"])
+
+        let failed = TileDiagnostics.hotKeyFailureHandler(center: center)
+        let combo = KeyCombo(code: UInt32(kVK_ANSI_F), modifiers: UInt32(controlKey | optionKey), name: "F")
+        for _ in 0..<3 { failed(.centerThird, combo, .registrationFailed(-9878)) }
+        failed(.layout, combo, .registrationFailed(-9878))
+        #expect(center.recentEntries(category: "hotkey").count == 2)
     }
 
     @Test func feedbackConfigPointsToModaTileRepoAndSupportEmail() {
