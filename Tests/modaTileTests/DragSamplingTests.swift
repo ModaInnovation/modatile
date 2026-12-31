@@ -164,6 +164,39 @@ struct DragSamplingTests {
         #expect(!WindowService.shouldSkipRedundantMovementProbe(lastFrame: frame, currentFrame: nil, allowPointerDrag: false))
     }
 
+    @Test func slowWindowLookupStillCountsFromWhereTheDragStarted() {
+        // The app answered only after its window had already been dragged away and stopped.
+        let start = CGRect(x: 80, y: 80, width: 640, height: 480), late = start.offsetBy(dx: 300, dy: 120)
+        let desktop = [DesktopWindow(pid: getpid(), id: 7, frame: start)]
+        let grab = CGPoint(x: 120, y: 100), pointer = CGPoint(x: 420, y: 220)
+        #expect(!DragOrigin(frame: late, point: grab).onTitleBar)
+
+        let frame = WindowService.dragStartFrame(late, id: 7, in: desktop)
+        #expect(frame == start)
+        #expect(WindowService.confirmsMovement(
+            from: DragOrigin(frame: frame, point: grab), currentFrame: late, pointer: pointer, allowPointerDrag: false
+        ))
+        // Unknown windows and resized ones keep the reported frame.
+        #expect(WindowService.dragStartFrame(late, id: nil, in: desktop) == late)
+        #expect(WindowService.dragStartFrame(late.insetBy(dx: 20, dy: 0), id: 7, in: desktop) == late.insetBy(dx: 20, dy: 0))
+    }
+
+    @Test func slowWindowLookupIgnoresWhateverTheDraggedWindowUncovered() {
+        let desktop = [
+            DesktopWindow(pid: 10, id: 7, frame: CGRect(x: 0, y: 30, width: 2560, height: 1347)),
+            DesktopWindow(pid: 20, id: 8, frame: CGRect(x: 0, y: 30, width: 1128, height: 661)),
+        ]
+        let grab = CGPoint(x: 190, y: 47)
+        func behind(_ id: CGWindowID?, _ isStandard: Bool) -> Bool {
+            WindowService.dragHitWasBehind(id, isStandard: isStandard, at: grab, in: desktop)
+        }
+        #expect(!behind(7, true))
+        #expect(behind(8, true))
+        #expect(behind(nil, false)) // the bare desktop
+        #expect(!behind(99, true)) // a floating panel above normal windows
+        #expect(!WindowService.dragHitWasBehind(8, isStandard: true, at: CGPoint(x: -50, y: 0), in: desktop))
+    }
+
     @Test func underPointerHelpersReuseOneDesktopSnapshotAndPreferWindowIdentity() {
         let pid = getpid()
         let front = DesktopWindow(pid: pid, id: 11, frame: CGRect(x: 0, y: 0, width: 400, height: 300))

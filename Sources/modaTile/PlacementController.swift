@@ -303,12 +303,12 @@ final class PlacementController {
     }
 
     // 只记开关、数量和结果，不记窗口标题和 App 名称。
-    private func beginDrag(_ drag: DragSession) {
+    private func beginDrag(_ drag: DragSession, lookedUpFrom lookupStart: DispatchTime? = nil) {
         let trace = DiagnosticSession(center: diagnostics, category: "drag")
         trace.record("started", fields: [
             "trigger": trigger.rawValue, "alwaysStrip": String(alwaysShowStripOnDrag),
             "edgeSnap": String(edgeSnapEnabled), "displays": String(drag.screens.count),
-        ])
+        ], since: lookupStart)
         drag.trace = trace
         sessionState = .dragging(drag)
     }
@@ -893,20 +893,20 @@ final class PlacementController {
         pendingMouseDown = nil
         let axCurrent = CGPoint(x: current.x, y: pending.top - current.y)
         let axStart = CGPoint(x: pending.start.x, y: pending.top - pending.start.y)
-        let token = sessionToken
+        let token = sessionToken, lookupStart = DispatchTime.now(), desktop = DesktopWindow.current()
         Task { [self] in
             // 越过阈值后优先按当前指针坐标查窗，仅在未命中时回退至起拖锚点。
             let resolved: (point: CGPoint, target: Snapshot)?
-            if let hit = await windows.underPointer(axCurrent) {
+            if let hit = await windows.underPointer(axCurrent, dragStart: desktop) {
                 resolved = (axCurrent, hit)
-            } else if let fallback = await windows.underPointer(axStart) {
+            } else if let fallback = await windows.underPointer(axStart, dragStart: desktop) {
                 resolved = (axStart, fallback)
             } else {
                 resolved = nil
             }
             guard let resolved else {
                 // 只记起点像标题栏却认不出窗口的情况，选文字、拖文件不算。
-                if let front = WindowService.frontDesktopWindow(at: axStart, in: DesktopWindow.current()),
+                if let front = WindowService.frontDesktopWindow(at: axStart, in: desktop),
                    DragOrigin(frame: front.frame, point: axStart).onTitleBar {
                     diagnostics.info(category: "drag", event: "window_missed",
                                      fields: ["access": AccessibilityAccess.current().diagnosticValue])
@@ -929,7 +929,7 @@ final class PlacementController {
                 allowPointerDrag: allowPointerDrag,
                 screens: Display.current()
             )
-            beginDrag(drag)
+            beginDrag(drag, lookedUpFrom: lookupStart)
             // 仅在位移超过拖拽阈值并确认起拖后才启动 60Hz 采样 Timer。
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.sample() }
@@ -997,6 +997,8 @@ final class PlacementController {
                     if drag.startedUnderPanel && dockPanel.frame.contains(point) { return }
                     drag.startedUnderPanel = false
                     if dockPanel.frame.contains(point) {
+                        // 从屏幕边缘移进布局条，指针落在空隙时也要收起边缘预览。
+                        if drag.edgeTile != nil { dockPanel.hideEdgePreview() }
                         drag.edgeTile = nil
                         dockPanel.track(point)
                         return
@@ -1070,7 +1072,7 @@ final class PlacementController {
                 do {
                     let origin = DragOrigin(frame: drag.original.frame, point: drag.start)
                     let probe = await windows.probeMovement(
-                        drag.original.window,
+                        drag.original,
                         from: origin,
                         pointer: pointer,
                         allowPointerDrag: drag.allowPointerDrag,

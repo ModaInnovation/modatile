@@ -40,6 +40,15 @@ struct DesktopWindow {
         }
     }
 
+    // 窗口服务器里的实时位置。App 自己上报的位置在拖动时会晚一两百毫秒。
+    static func frame(of id: CGWindowID) -> CGRect? {
+        var ids: [UnsafeRawPointer?] = [UnsafeRawPointer(bitPattern: UInt(id))]
+        guard let list = CFArrayCreate(nil, &ids, 1, nil),
+              let entry = (CGWindowListCreateDescriptionFromArray(list) as? [[String: Any]])?.first,
+              let bounds = entry[kCGWindowBounds as String] as? NSDictionary else { return nil }
+        return CGRect(dictionaryRepresentation: bounds)
+    }
+
     func matches(_ window: WindowRef, frame: CGRect) -> Bool {
         pid == window.pid && self.frame.matches(frame, tolerance: 2)
     }
