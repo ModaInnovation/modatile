@@ -7,6 +7,7 @@ import ModaHotKey
 import ModaPermissions
 import ModaUpdate
 import SwiftUI
+import UniformTypeIdentifiers
 
 typealias ViewState<Value> = SwiftUI.State<Value>
 
@@ -122,7 +123,6 @@ private struct LayoutsPreferences: View {
     @ObservedObject var access: TileAccessState
     @ObservedObject var screens: TileScreenState
     @ViewState private var choosing = false
-    @ViewState private var newExcludedID = ""
 
     private var screen: Display? {
         screens.screens.first { $0.visible == app.editorArea } ?? screens.screens.first
@@ -141,7 +141,7 @@ private struct LayoutsPreferences: View {
                 )
                     .id(ModaLocale.shared.language)
                 Instructions(keys: app.shortcuts, trigger: strip.count == 0 ? .off : settings.trigger,
-                             snapsToEdges: snapsToEdges)
+                             needsTopCenter: !settings.alwaysShowStripOnDrag)
             }
         }
 
@@ -174,7 +174,7 @@ private struct LayoutsPreferences: View {
             ModaSettingsDivider()
             ModaSettingRow(tr("总是显示顶部布局条", "Always show top strip on drag"), "dock.arrow.up.rectangle",
                            detail: settings.trigger == .automatic
-                               ? tr("开始拖动就显示布局条，不必先移到屏幕顶部。", "Show the strip as soon as you start dragging, without moving to the top first.")
+                               ? tr("一拖动窗口就显示。关闭后，拖到屏幕顶部中间才显示。", "Shows as soon as you drag a window. When off, drag to the top center to show it.")
                                : automaticOnly) {
                 Toggle(tr("总是显示顶部布局条", "Always show top strip on drag"), isOn: $settings.alwaysShowStripOnDrag)
                     .labelsHidden()
@@ -186,7 +186,7 @@ private struct LayoutsPreferences: View {
                 Toggle(tr("边缘与四角吸附", "Edge & corner snapping"), isOn: $settings.edgeSnapEnabled)
                     .labelsHidden()
                     .accessibilityLabel(tr("边缘与四角吸附", "Edge & corner snapping"))
-                    .disabled(!snapsToEdges)
+                    .disabled(!settings.trigger.snapsToEdges)
             }
             ModaSettingsDivider()
             ModaSettingRow(tr("空位候选窗口", "Suggestions for open zones"), "rectangle.stack.badge.plus",
@@ -240,10 +240,8 @@ private struct LayoutsPreferences: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
 
-        ExcludedAppsSection(store: app.workspaces, newID: $newExcludedID)
+        ExcludedAppsSection(store: app.workspaces)
     }
-
-    private var snapsToEdges: Bool { settings.trigger.snapsToEdges(alwaysShowStrip: settings.alwaysShowStripOnDrag) }
 
     private var automaticOnly: String {
         tr("仅在「拖动时显示布局」设为「自动显示」时可用。", "Available when Show layouts while dragging is set to Automatic.")
@@ -260,9 +258,6 @@ private struct LayoutsPreferences: View {
 
     private var edgeDetail: String {
         if settings.trigger != .automatic { return automaticOnly }
-        if settings.alwaysShowStripOnDrag {
-            return tr("开启「总是显示顶部布局条」时不可用。", "Unavailable while the top strip is always shown.")
-        }
         return tr("拖到左右与底边为半屏，四角为四分之一屏，顶边两侧为填满。", "Left, right, and bottom edges give halves, corners give quarters, and the top edge beside the strip fills the screen.")
     }
 
@@ -429,6 +424,7 @@ final class ExcludedAppsCatalog: ObservableObject {
     private var excluded: Set<String> = []
     private var excludedIDs: [String] = []
     private var lastRunning: [RunningAppRecord] = []
+    private var icons: [String: NSImage] = [:]
     private var observers: [NSObjectProtocol] = []
     private var subscriptions = Set<AnyCancellable>()
 
@@ -452,6 +448,16 @@ final class ExcludedAppsCatalog: ObservableObject {
 
     func displayName(for bundleID: String) -> String {
         displayNames[bundleID] ?? bundleID
+    }
+
+    // 菜单按图片自身尺寸显示，列表再放大到所需大小。未安装时返回空。
+    func icon(for bundleID: String) -> NSImage? {
+        if let cached = icons[bundleID] { return cached }
+        guard let path = resolvePath(bundleID),
+              let icon = NSWorkspace.shared.icon(forFile: path).copy() as? NSImage else { return nil }
+        icon.size = NSSize(width: 16, height: 16)
+        icons[bundleID] = icon
+        return icon
     }
 
     func start(store: WorkspaceStore) {
@@ -511,39 +517,93 @@ final class ExcludedAppsCatalog: ObservableObject {
 
 private struct ExcludedAppsSection: View {
     @ObservedObject var store: WorkspaceStore
-    @Binding var newID: String
     @StateObject private var catalog = ExcludedAppsCatalog()
 
+    private var excludedIDs: [String] {
+        store.excludedBundleIDs.sorted {
+            catalog.displayName(for: $0).localizedCaseInsensitiveCompare(catalog.displayName(for: $1)) == .orderedAscending
+        }
+    }
+
     var body: some View {
-        ModaSettingsSection(tr("排除的 App", "Excluded apps"),
-                            subtitle: tr("列表中的 App 会跳过边缘吸附、快捷布局与工作区恢复。", "Excluded apps are skipped by edge snapping, quick layouts, and workspace profiles.")) {
-            HStack(spacing: 8) {
-                TextField(tr("输入 Bundle ID", "Enter bundle identifier"), text: $newID)
-                    .textFieldStyle(.roundedBorder).accessibilityLabel(tr("排除的 App Bundle ID", "Excluded app bundle identifier"))
-                Button(tr("添加", "Add")) { if store.addExcluded(newID) { newID = "" } }
-                    .buttonStyle(ActionStyle(size: .small)).disabled(WorkspaceStore.normalizeBundleID(newID) == nil)
-                Menu(tr("运行中", "Running")) {
-                    if catalog.runningChoices.isEmpty { Text(tr("暂无可添加的 App", "No eligible running apps")) }
-                    else { ForEach(catalog.runningChoices) { item in Button(item.name) { _ = store.addExcluded(item.bundleID) } } }
-                }.fixedSize()
-            }
-            if store.excludedBundleIDs.isEmpty {
-                ModaSettingsDivider()
-                Text(tr("尚未排除任何 App。", "No apps are excluded.")).font(.system(size: 12)).foregroundStyle(ModaTheme.quiet)
-            } else {
-                ForEach(store.excludedBundleIDs, id: \.self) { id in
-                    ModaSettingsDivider()
-                    HStack(spacing: 8) {
-                        Text(verbatim: catalog.displayName(for: id)).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                        Text(verbatim: id).font(.system(size: 11)).foregroundStyle(ModaTheme.quiet).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        IconAction(title: tr("移除", "Remove"), symbol: "minus.circle") { store.removeExcluded(id) }
+        ModaSettingsSection(tr("排除的 App", "Excluded apps")) {
+            ModaSettingRow(tr("不整理这些 App 的窗口", "Leave these apps alone"), "nosign",
+                           detail: tr("拖动、快捷键和工作区都会跳过它们。", "Dragging, shortcuts, and workspaces skip their windows.")) {
+                Menu {
+                    if !catalog.runningChoices.isEmpty {
+                        Section(tr("正在运行", "Running")) {
+                            ForEach(catalog.runningChoices) { item in
+                                Button { _ = store.addExcluded(item.bundleID) } label: {
+                                    Label {
+                                        Text(verbatim: item.name)
+                                    } icon: {
+                                        if let icon = catalog.icon(for: item.bundleID) { Image(nsImage: icon) }
+                                    }
+                                    .labelStyle(.titleAndIcon)
+                                }
+                            }
+                        }
                     }
+                    Button(tr("从「应用程序」中选择…", "Choose from Applications…"), action: chooseApps)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus").font(.system(size: 10, weight: .semibold)).foregroundStyle(ModaTheme.accent)
+                        Text(tr("添加 App", "Add app"))
+                    }
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(ActionStyle(size: .small))
+            }
+            ForEach(excludedIDs, id: \.self) { id in
+                ModaSettingsDivider(hasIcon: true)
+                ExcludedAppRow(name: catalog.displayName(for: id), bundleID: id, icon: catalog.icon(for: id)) {
+                    store.removeExcluded(id)
                 }
             }
         }
         .onAppear { catalog.start(store: store) }
         .onDisappear { catalog.stop() }
+    }
+
+    private func chooseApps() {
+        let panel = NSOpenPanel()
+        panel.message = tr("选择要排除的 App", "Choose apps to exclude")
+        panel.prompt = tr("排除", "Exclude")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = true
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        guard panel.runModal() == .OK else { return }
+        for id in panel.urls.compactMap({ Bundle(url: $0)?.bundleIdentifier }) { store.addExcluded(id) }
+    }
+}
+
+private struct ExcludedAppRow: View {
+    let name: String
+    let bundleID: String
+    let icon: NSImage?
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: ModaSpacing.md) {
+            Group {
+                if let icon {
+                    Image(nsImage: icon).resizable().frame(width: 22, height: 22)
+                } else {
+                    Image(systemName: "app.dashed").font(.system(size: 16)).foregroundStyle(ModaTheme.quiet)
+                }
+            }
+            .frame(width: 23)
+            .accessibilityHidden(true)
+            Text(verbatim: name).font(ModaTypography.rowTitle).lineLimit(1).truncationMode(.middle)
+            if icon == nil {
+                Text(tr("未安装", "Not installed")).font(ModaTypography.caption).foregroundStyle(ModaTheme.quiet)
+            }
+            Spacer(minLength: ModaSpacing.sm)
+            IconAction(title: tr("移除「\(name)」", "Remove \(name)"), symbol: "xmark", action: onRemove)
+        }
+        .frame(minHeight: 38)
+        .help(bundleID)
     }
 }
 
@@ -695,14 +755,14 @@ private struct DemoPalette: NSViewRepresentable {
 private struct Instructions: View {
     @ObservedObject var keys: Shortcuts
     let trigger: Trigger
-    let snapsToEdges: Bool
+    let needsTopCenter: Bool
 
     var body: some View {
         HStack(spacing: 7) {
             if trigger == .automatic {
                 Image(systemName: "cursorarrow.motionlines").accessibilityHidden(true)
-                Text(snapsToEdges ? tr("拖到屏幕顶部中间，在小格上松手", "Drag to a zone at the top center")
-                                  : tr("拖动标题栏，在小格上松手", "Drag a title bar and release over a zone"))
+                Text(needsTopCenter ? tr("拖到屏幕顶部中间，在小格上松手", "Drag to a zone at the top center")
+                                    : tr("拖动标题栏，在小格上松手", "Drag a title bar and release over a zone"))
                 Spacer(minLength: 8)
             } else if trigger != .off {
                 KeyCap(text: trigger.label, compact: true)

@@ -139,11 +139,25 @@ struct Wave2CoreTests {
         #expect([upper, primary].first { $0.holds(CGPoint(x: 200, y: 900)) } == primary)
     }
 
-    @Test func edgeSnappingNeedsAutomaticTriggerWithoutPermanentStrip() {
-        #expect(Trigger.automatic.snapsToEdges(alwaysShowStrip: false))
-        #expect(!Trigger.automatic.snapsToEdges(alwaysShowStrip: true))
-        #expect(!Trigger.shift.snapsToEdges(alwaysShowStrip: false))
-        #expect(!Trigger.off.snapsToEdges(alwaysShowStrip: false))
+    @Test func edgeSnappingNeedsAutomaticTrigger() {
+        #expect(Trigger.allCases.filter(\.snapsToEdges) == [.automatic])
+    }
+
+    @Test func edgesStaySnappableBesideAVisibleStrip() {
+        let strip = primary.dragPanelFrame(size: CGSize(width: 776, height: 96))
+        func edge(_ x: CGFloat, _ y: CGFloat) -> Tile? {
+            let point = CGPoint(x: x, y: y)
+            return EdgeSnapDetector.edgeTile(EdgeSnapDetector.zone(for: point, in: primary, stripWidth: 776), at: point, besideStrip: strip)
+        }
+        #expect(edge(4, 400) == .left)
+        #expect(edge(1436, 400) == .right)
+        #expect(edge(20, 860) == .topLeft)
+        #expect(edge(720, 4) == .bottom)
+        #expect(edge(200, 895) == .fill)
+        // The menu bar right above the strip belongs to the strip, even past its center hot zone.
+        #expect(EdgeSnapDetector.zone(for: CGPoint(x: strip.minX + 10, y: 895), in: primary, stripWidth: 776) == .tile(.fill))
+        #expect(edge(strip.minX + 10, 895) == nil)
+        #expect(edge(720, 500) == nil)
     }
 
     @Test func minimumSizeNoticeIgnoresCharacterGridRounding() {

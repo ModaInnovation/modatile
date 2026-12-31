@@ -55,7 +55,7 @@ macOS window management often forces a tradeoff between basic single-window snap
 ### Drag-to-Snap & Visual Top Layout Strip
 
 - **Edge & corner snapping**: Drag a window to the left, right, or bottom edge for halves, any corner for quarters, or the top edge beside the strip to fill. Internal seams between adjacent monitors are ignored automatically so dragging across displays never snags.
-- **Top layout drop strip**: Drag to the top center of any display to preview and drop into built-in presets, custom templates, or display groups. Choose **Automatic** (default), **Shift**, **Control**, **Command**, or **Off** in **Settings → Layouts**, or enable **Always show top strip on drag** to show the strip immediately upon dragging a title bar.
+- **Top layout drop strip**: Start dragging a window and the strip appears at the top of the display, ready to drop into built-in presets, custom templates, or display groups. Edge snapping keeps working alongside it. Choose **Automatic** (default), **Shift**, **Control**, **Command**, or **Off** in **Settings → Layouts**. Turn off **Always show top strip on drag** to show it only at the top center.
 - **16 built-in zone positions + Center**: Covers **Halves**, **Wide left** (⅔ / ⅓), **Wide right** (⅓ / ⅔), **Thirds** (first, center, last), **Stack** (top/bottom—automatically prioritized on portrait displays), **Quarters**, **Fill**, and **Center** (70% × 80%).
 - **Configurable window spacing**: Adjust inner and outer gaps from `0` to `32 pt` (default `10 pt`, with **None** `0`, **Compact** `6`, **Standard** `10`, and **Relaxed** `20` presets).
 - **Menu bar quick popover**: One-click 3-row visual tiling grid, quick templates, saved workspace profiles, one-click workspace capture, and group/undo controls.
@@ -111,7 +111,7 @@ All 21 global shortcuts are customizable in **Settings → Shortcuts** (with one
 ### Workspace Profiles, Excluded Apps & Automation
 
 - **Workspace profiles**: In **Settings → Custom → Workspaces** or the menu bar popover, capture up to 24 visible standard windows as a persistent profile keyed by app bundle identifier and display, then restore the layout in one click.
-- **Excluded apps**: Add apps by bundle identifier or from running apps in **Settings → Layouts → Excluded apps** to skip them during edge snapping, quick layouts, open-zone suggestions, and workspace profiles.
+- **Excluded apps**: Pick running or installed apps in **Settings → Layouts → Excluded apps** to skip them during edge snapping, quick layouts, open-zone suggestions, and workspace profiles.
 - **`modatile://` URL scheme**: Automate actions from scripts, launchers, or workflows:
   - `modatile://snap/<zone>` (for example `left`, `center-third`, `left-two-thirds`, `top-left`, `fill`, `center`)
   - `modatile://template/<id-or-slug>`

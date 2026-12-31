@@ -26,8 +26,8 @@ enum Trigger: String, CaseIterable {
         return self != .off && modifiers == flag
     }
 
-    // 布局条一开始拖动就出现时，不再检测屏幕边缘。设置页与拖动逻辑共用这一条件。
-    func snapsToEdges(alwaysShowStrip: Bool) -> Bool { self == .automatic && !alwaysShowStrip }
+    // 按住修饰键才显示布局条时，不检测屏幕边缘。设置页与拖动逻辑共用这一条件。
+    var snapsToEdges: Bool { self == .automatic }
 }
 
 @MainActor
@@ -145,7 +145,7 @@ final class PlacementController {
     var gap: CGFloat = 10
     var trigger: Trigger = .automatic
     var edgeSnapEnabled = true
-    var alwaysShowStripOnDrag = false
+    var alwaysShowStripOnDrag = true
     var confirmMinSizeAdjustment = false
     var fillMode: FillMode = .off
     var excludedBundleIDs: Set<String> = []
@@ -924,7 +924,7 @@ final class PlacementController {
         if drag.screens.isEmpty { drag.cacheDisplays(Display.current()) }
         let screens = drag.screens
         guard let screen = drag.screen(holding: point) else { return }
-        let showsStripImmediately = !trigger.snapsToEdges(alwaysShowStrip: alwaysShowStripOnDrag)
+        let showsStripImmediately = !trigger.snapsToEdges || alwaysShowStripOnDrag
         if drag.engaged {
             // 跨屏时同步更新 drag.display 并清理上一屏残留的 Dock/Edge 预览。
             if drag.transition(to: screen) {
@@ -933,7 +933,7 @@ final class PlacementController {
                     dockPanel.dismiss()
                 }
             }
-            if !showsStripImmediately {
+            if trigger.snapsToEdges {
                 if drag.cachedStripScreen != screen || drag.cachedStripGap != gap {
                     let contents = templates.strip(on: screen, screens: screens, gap: gap, separateSpaces: NSScreen.screensHaveSeparateSpaces)
                     let width = contents.geometry(style: .drag, maxWidth: screen.visible.width - 12, portrait: screen.visible.height > screen.visible.width).width
@@ -942,6 +942,9 @@ final class PlacementController {
                     drag.cachedStripWidth = width
                     drag.cachedHasStripContents = contents.count > 0
                 }
+            }
+            let awaitsStrip = showsStripImmediately && !dockPanel.isVisible && (!trigger.snapsToEdges || drag.cachedHasStripContents)
+            if trigger.snapsToEdges && !awaitsStrip {
                 let hit = EdgeSnapDetector.zone(
                     for: point,
                     in: screen,
@@ -953,15 +956,22 @@ final class PlacementController {
                     if drag.startedUnderPanel && dockPanel.frame.contains(point) { return }
                     drag.startedUnderPanel = false
                     if dockPanel.frame.contains(point) {
+                        drag.edgeTile = nil
                         dockPanel.track(point)
                         return
                     }
-                    // Dock 展开后横向拖向顶角/翼区时主动收起 Dock 并切入 Edge Snap 预览。
-                    if case .tile(let tile) = hit, edgeSnapEnabled {
-                        dockPanel.dismiss()
+                    if edgeSnapEnabled, let tile = EdgeSnapDetector.edgeTile(hit, at: point, besideStrip: dockPanel.frame) {
+                        // 一直显示布局条时只取消小格高亮，否则收起布局条，再预览边缘落位。
+                        if showsStripImmediately { dockPanel.track(point) } else { dockPanel.dismiss() }
                         drag.stripRequestedByHotZone = false
                         drag.edgeTile = tile
                         dockPanel.showEdgePreview(tile, on: screen, gap: gap)
+                        return
+                    }
+                    if showsStripImmediately {
+                        drag.edgeTile = nil
+                        dockPanel.track(point)
+                        dockPanel.hideEdgePreview()
                         return
                     }
                     if point.y < dockPanel.frame.minY - 48 {
@@ -1076,7 +1086,8 @@ final class PlacementController {
             restore(drag.original)
             return
         }
-        if let edgeTile = drag.edgeTile, let screen = drag.display, drag.engaged, trigger.held(flags) {
+        if let edgeTile = drag.edgeTile, let screen = drag.display, drag.engaged, trigger.held(flags),
+           !(dockPanel.isVisible && dockPanel.frame.contains(point)) {
             let pair = last?.tile.pair == edgeTile ? last : nil
             cancel()
             apply(drag.original, tile: edgeTile, screen: screen, afterDrag: true, pair: pair)
