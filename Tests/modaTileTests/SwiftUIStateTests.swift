@@ -91,6 +91,16 @@ struct SwiftUIStateTests {
         #expect(loads == 2)
     }
 
+    @Test @MainActor func stripShowsOnDragUnlessTurnedOff() {
+        let key = "alwaysShowStripOnDrag"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { restoreStandardDefault(key, previous) }
+        UserDefaults.standard.removeObject(forKey: key)
+        #expect(TileSettingsState().alwaysShowStripOnDrag)
+        UserDefaults.standard.set(false, forKey: key)
+        #expect(!TileSettingsState().alwaysShowStripOnDrag)
+    }
+
     @Test @MainActor func splitStatePublishersStayIndependent() throws {
         let domain = UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: domain))

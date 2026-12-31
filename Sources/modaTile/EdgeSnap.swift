@@ -81,6 +81,13 @@ enum EdgeSnapDetector {
         case left, right, top, bottom
     }
 
+    // 布局条与屏幕边缘同时可用：条的正上方（菜单栏一带）仍归布局条，两侧才算边缘。
+    static func edgeTile(_ hit: EdgeSnapZone?, at pointer: CGPoint, besideStrip strip: CGRect) -> Tile? {
+        guard case .tile(let tile) = hit else { return nil }
+        let aboveStrip = pointer.x >= strip.minX && pointer.x <= strip.maxX && pointer.y >= strip.minY
+        return aboveStrip ? nil : tile
+    }
+
     static func zone(
         for pointer: CGPoint,
         in display: Display,

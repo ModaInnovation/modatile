@@ -57,7 +57,7 @@ final class TileSettingsState: ObservableObject {
         fillMode = FillMode(rawValue: UserDefaults.standard.string(forKey: "fillMode") ?? "") ?? .off
         trigger = Trigger(rawValue: UserDefaults.standard.string(forKey: "trigger") ?? "") ?? .automatic
         edgeSnapEnabled = UserDefaults.standard.object(forKey: "edgeSnapEnabled") as? Bool ?? true
-        alwaysShowStripOnDrag = UserDefaults.standard.bool(forKey: "alwaysShowStripOnDrag")
+        alwaysShowStripOnDrag = UserDefaults.standard.object(forKey: "alwaysShowStripOnDrag") as? Bool ?? true
         confirmMinSizeAdjustment = UserDefaults.standard.bool(forKey: "confirmMinSizeAdjustment")
         gap = min(32, max(0, UserDefaults.standard.object(forKey: "gap") as? Int ?? 10))
     }

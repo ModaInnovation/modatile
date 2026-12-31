@@ -55,6 +55,23 @@ enum TileTheme {
         darkHighContrast: srgb(0x63DBDB, alpha: 0.90)
     )
 
+    // 每组小格的底板，看起来像一块小屏幕。
+    static let nsPalettePlate = ModaTheme.dynamicNSColor(
+        name: "TileTheme.palettePlate",
+        light: srgb(0xFFFFFF, alpha: 0.62),
+        dark: srgb(0xFFFFFF, alpha: 0.06),
+        lightHighContrast: srgb(0xFFFFFF, alpha: 0.90),
+        darkHighContrast: srgb(0x000000, alpha: 0.40)
+    )
+
+    static let nsPalettePlateBorder = ModaTheme.dynamicNSColor(
+        name: "TileTheme.palettePlateBorder",
+        light: srgb(0x000000, alpha: 0.12),
+        dark: srgb(0xFFFFFF, alpha: 0.16),
+        lightHighContrast: srgb(0x000000, alpha: 0.45),
+        darkHighContrast: srgb(0xFFFFFF, alpha: 0.50)
+    )
+
     static let nsPaletteTileInactive = ModaTheme.dynamicNSColor(
         name: "TileTheme.paletteTileInactive",
         light: srgb(0x000000, alpha: 0.14),

@@ -22,7 +22,7 @@ import Testing
         let saved = strip()
         #expect(saved.presets == [.halves, .fill])
         #expect(saved.boards.map(\.title) == ["Renamed"])
-        #expect(saved.geometry(style: .drag, maxWidth: 1440, portrait: false).width == 306)
+        #expect(saved.geometry(style: .drag, maxWidth: 1440, portrait: false).width == 336)
         store.stripSelection = StripSelection(presets: [])
         #expect(strip().count == 0)
         #expect(store.boards(on: display, screens: [display], gap: 10, separateSpaces: true).count == 2)
@@ -68,6 +68,32 @@ import Testing
         let idle = try color()
         view.selected = .left
         #expect(try color() != idle)
+    }
+
+    @Test func highlightRepaintsWhileTheStripIsAlreadyVisible() {
+        let contents = StripContents()
+        let size = contents.geometry(style: .drag, maxWidth: 1440, portrait: false).size
+        let view = PaletteView(frame: CGRect(origin: .zero, size: size))
+        view.style = .drag
+        view.contents = contents
+        let window = NSPanel(contentRect: CGRect(origin: CGPoint(x: -4000, y: 0), size: size),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        // Reading needsDisplay back is unreliable, so count real repaints.
+        var paints = 0
+        let paint = view.canvas.paint
+        view.canvas.paint = { paints += 1; paint?() }
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
+        settle()
+        for next: Tile? in [.right, .topLeft, nil] {
+            let before = paints
+            view.selected = next
+            settle()
+            #expect(paints > before)
+        }
     }
 
     @Test func templateOnlyAndWrappedHitTesting() {
