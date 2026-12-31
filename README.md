@@ -71,7 +71,7 @@ All 21 global shortcuts are customizable in **Settings → Shortcuts** (with one
 | | Right half (press repeatedly within 1.5 s to cycle `1/2 → 2/3 → 1/3`) | `⌃⌥→` |
 | | Top half / Bottom half | `⌃⌥↑` / `⌃⌥↓` |
 | | Fill / Center / Restore original size | `⌃⌥↩` / `⌃⌥C` / `⌃⌥⌫` |
-| **Thirds & ultrawide** | First third / Center third / Last third | `⌃⌥D` / `⌃⌥F` / `⌃⌥G` |
+| **Thirds & ultrawide** | First third / Center third / Last third | `⌃⌥D` / `⌃⌥V` / `⌃⌥G` |
 | | Left ⅔ / Right ⅔ | `⌃⌥⇧←` / `⌃⌥⇧→` |
 | **Quarters & displays** | Top left / Top right / Bottom left / Bottom right | `⌃⌥U` / `⌃⌥I` / `⌃⌥J` / `⌃⌥K` |
 | | Move to previous / next display (proportional scaling) | `⌃⌥⌘←` / `⌃⌥⌘→` |

@@ -118,7 +118,8 @@ enum Action: String, CaseIterable, Codable, HotKeyAction {
         case .center: return KeyCombo(code: UInt32(kVK_ANSI_C), modifiers: base, name: "C")
         case .restore: return KeyCombo(code: UInt32(kVK_Delete), modifiers: base, name: "⌫")
         case .firstThird: return KeyCombo(code: UInt32(kVK_ANSI_D), modifiers: base, name: "D")
-        case .centerThird: return KeyCombo(code: UInt32(kVK_ANSI_F), modifiers: base, name: "F")
+        // ⌃⌥F 是 modaBar 的「查找」，两款同时运行时只有一个能注册。
+        case .centerThird: return KeyCombo(code: UInt32(kVK_ANSI_V), modifiers: base, name: "V")
         case .lastThird: return KeyCombo(code: UInt32(kVK_ANSI_G), modifiers: base, name: "G")
         case .leftTwoThirds: return KeyCombo(code: UInt32(kVK_LeftArrow), modifiers: withShift, name: "←")
         case .rightTwoThirds: return KeyCombo(code: UInt32(kVK_RightArrow), modifiers: withShift, name: "→")
