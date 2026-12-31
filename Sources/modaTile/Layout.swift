@@ -377,11 +377,27 @@ struct PaletteGeometry {
         return groups
     }
     var size: CGSize {
-        switch style {
-        case .keyboard: CGSize(width: width, height: 106)
-        case .drag: CGSize(width: width, height: 96 + CGFloat(rows - 1) * 80)
-        case .demo: CGSize(width: width, height: 48 + CGFloat(rows - 1) * 40)
+        let height: CGFloat = switch style {
+        case .keyboard: 106
+        case .drag: 96
+        case .demo: 64
         }
+        return CGSize(width: width, height: height + CGFloat(rows - 1) * metrics.pitch)
+    }
+
+    // spacing 是组与组的间隔，要明显大于组内小格的间隔，才看得出哪几格是一组。
+    // pitch 是换行后的行距，minimum 是每组连同间隔的最小宽度，放不下就换行。
+    private var metrics: (margin: CGFloat, spacing: CGFloat, height: CGFloat, pitch: CGFloat, minimum: CGFloat) {
+        switch style {
+        case .keyboard: (12, 12, 60, 0, 76)
+        case .drag: (12, 16, 54, 80, 88)
+        case .demo: (8, 12, 34, 60, 56)
+        }
+    }
+    var spacing: CGFloat { metrics.spacing }
+
+    static func idealWidth(style: Style, count: Int) -> CGFloat {
+        style == .demo ? 16 + 65 * CGFloat(count) : 24 + 104 * CGFloat(count)
     }
 
     func templateFrame(_ index: Int) -> CGRect {
@@ -393,21 +409,18 @@ struct PaletteGeometry {
 
     private var columns: Int {
         if style == .keyboard { return max(1, itemCount) }
-        let minimum: CGFloat = style == .demo ? 44 : 76
-        return max(1, min(itemCount, Int((width - 24) / minimum)))
+        return max(1, min(itemCount, Int((width - metrics.margin * 2) / metrics.minimum)))
     }
 
     var rows: Int { max(1, (itemCount + columns - 1) / columns) }
 
     func group(_ index: Int) -> CGRect {
-        let margin: CGFloat = style == .demo ? 6 : 12
-        let spacing: CGFloat = style == .demo ? 3 : 8
+        let (margin, spacing, height, pitch, _) = metrics
         let step = (width - margin * 2) / CGFloat(columns)
-        let height: CGFloat = style == .keyboard ? 60 : style == .drag ? 54 : 36
         let row = index / columns
         let entries = min(columns, itemCount - row * columns)
         let start = (width - CGFloat(entries) * step) / 2
-        let y = margin + CGFloat(row) * (style == .demo ? 40 : 80)
+        let y = margin + CGFloat(row) * pitch
         return CGRect(x: start + CGFloat(index % columns) * step + spacing / 2, y: y,
                       width: step - spacing, height: height).integral
     }

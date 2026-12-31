@@ -45,7 +45,7 @@ final class PaletteBackdropView: NSVisualEffectView {
 }
 
 // 子视图总是盖在父视图自己的 draw 之上，所以小格要画在毛玻璃之上的独立图层里。
-private final class PaletteCanvas: NSView {
+final class PaletteCanvas: NSView {
     var paint: (() -> Void)?
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) { paint?() }
@@ -54,8 +54,15 @@ private final class PaletteCanvas: NSView {
 
 final class PaletteView: NSView {
     private let backdrop = PaletteBackdropView()
-    private let canvas = PaletteCanvas()
-    override var needsDisplay: Bool { didSet { if needsDisplay { canvas.needsDisplay = true } } }
+    let canvas = PaletteCanvas()
+    // 这里读回 needsDisplay 可能仍是 false，要按写入的值转给画布，否则布局条显示后高亮不更新。
+    override var needsDisplay: Bool {
+        get { super.needsDisplay }
+        set {
+            super.needsDisplay = newValue
+            if newValue { canvas.needsDisplay = true }
+        }
+    }
     var selected: Tile? { didSet { needsDisplay = true } }
     var suggestion: Tile? { didSet { needsDisplay = true } }
     var hover: ((Tile?) -> Void)?
@@ -65,7 +72,9 @@ final class PaletteView: NSView {
     var portrait = false
     var style: PaletteGeometry.Style = .keyboard {
         didSet {
-            backdrop.cornerRadius = style == .demo ? 12 : 16
+            backdrop.cornerRadius = 16
+            // 设置页里的预览用实底，毛玻璃会透出设置窗口背后的内容。
+            backdrop.isHidden = style == .demo
             needsDisplay = true
         }
     }
@@ -78,7 +87,7 @@ final class PaletteView: NSView {
         super.init(frame: frameRect)
         backdrop.autoresizingMask = [.width, .height]
         backdrop.frame = bounds
-        backdrop.cornerRadius = style == .demo ? 12 : 16
+        backdrop.cornerRadius = 16
         addSubview(backdrop)
         canvas.autoresizingMask = [.width, .height]
         canvas.frame = bounds
@@ -170,22 +179,24 @@ final class PaletteView: NSView {
         let inactive = TileTheme.nsPaletteTileInactive
         let secondary = ModaTheme.nsQuiet
 
+        if style == .demo {
+            let base = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
+            ModaTheme.nsCard.setFill()
+            base.fill()
+            ModaTheme.nsLine.setStroke()
+            base.stroke()
+        }
+
         for (boardIndex, board) in contents.boards.enumerated() {
             let projection = projection(for: boardIndex)
             let boardActive = activeZone?.board == boardIndex
-            if style == .keyboard && boardActive {
-                let plate = geometry.templateFrame(boardIndex).insetBy(dx: -2, dy: -2)
-                let border = NSBezierPath(roundedRect: plate, xRadius: 6, yRadius: 6)
-                accent.withAlphaComponent(0.35).setStroke()
-                border.lineWidth = 1
-                border.stroke()
-            }
+            drawPlate(geometry.templateFrame(boardIndex), active: boardActive)
             for (index, zone) in board.zones.enumerated() {
                 let frame = projection.zone(zone.frame)
-                (ZoneIndex(board: boardIndex, zone: index) == activeZone ? accent : accent.withAlphaComponent(0.24)).setFill()
+                (ZoneIndex(board: boardIndex, zone: index) == activeZone ? accent : inactive).setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 4, yRadius: 4).fill()
             }
-            if style == .drag {
+            if style != .keyboard {
                 drawTitle(board.title, below: geometry.templateFrame(boardIndex), active: boardActive)
             } else if style == .keyboard {
                 let paragraph = NSMutableParagraphStyle()
@@ -209,6 +220,7 @@ final class PaletteView: NSView {
         for (index, tiles) in geometry.groups.enumerated() {
             let group = geometry.group(index)
             let choice = tiles.first { $0 == selected }
+            drawPlate(group, active: choice != nil)
             for tile in tiles {
                 let area = tile.frame(in: group, gap: 3)
                 let shape = NSBezierPath(roundedRect: area, xRadius: 5, yRadius: 5)
@@ -223,17 +235,27 @@ final class PaletteView: NSView {
                     NSBezierPath(ovalIn: CGRect(x: area.midX - 3.5, y: area.midY - 3.5, width: 7, height: 7)).fill()
                 }
             }
-            if style != .demo { drawTitle(choice?.name ?? tiles[0].groupName, below: group, active: choice != nil, secondary: secondary) }
+            drawTitle(choice?.name ?? tiles[0].groupName, below: group, active: choice != nil, secondary: secondary)
         }
+    }
+
+    private func drawPlate(_ frame: CGRect, active: Bool) {
+        let plate = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        TileTheme.nsPalettePlate.setFill()
+        plate.fill()
+        (active ? ModaTheme.nsAccent.withAlphaComponent(0.7) : TileTheme.nsPalettePlateBorder).setStroke()
+        plate.lineWidth = 1
+        plate.stroke()
     }
 
     private func drawTitle(_ title: String, below group: CGRect, active: Bool, secondary: NSColor = ModaTheme.nsQuiet) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
-        let bounds = CGRect(x: group.minX - 2, y: group.maxY + 4, width: group.width + 4, height: 18)
+        let demo = style == .demo, overhang = geometry.spacing / 2 - 2
+        let bounds = CGRect(x: group.minX - overhang, y: group.maxY + (demo ? 3 : 4), width: group.width + overhang * 2, height: demo ? 15 : 18)
         (title as NSString).draw(in: bounds, withAttributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .font: NSFont.systemFont(ofSize: demo ? 10.5 : 12, weight: .medium),
             .foregroundColor: active ? ModaTheme.nsAccent : secondary,
             .paragraphStyle: paragraph,
         ])

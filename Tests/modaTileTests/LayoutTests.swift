@@ -138,6 +138,12 @@ struct LayoutTests {
                 }
             }
         }
+        // Groups must read as units: the gap between them is several times the gap inside one.
+        for style in [PaletteGeometry.Style.drag, .demo] {
+            let full = StripContents().geometry(style: style, maxWidth: 1440, portrait: false)
+            #expect(full.rows == 1)
+            #expect(full.group(1).minX - full.group(0).maxX >= 12)
+        }
         let demo = PaletteGeometry(width: 354, style: .demo)
         for (index, tiles) in demo.groups.enumerated() {
             for tile in tiles {

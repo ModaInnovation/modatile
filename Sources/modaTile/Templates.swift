@@ -219,9 +219,8 @@ struct StripContents {
     var count: Int { presets.count + boards.count }
 
     func geometry(style: PaletteGeometry.Style, maxWidth: CGFloat, portrait: Bool) -> PaletteGeometry {
-        let width: CGFloat = style == .demo ? 12 + 57 * CGFloat(count) : 24 + 94 * CGFloat(count)
-        return PaletteGeometry(width: min(width, maxWidth), portrait: portrait, style: style,
-                               presets: presets, boardCount: boards.count)
+        PaletteGeometry(width: min(PaletteGeometry.idealWidth(style: style, count: count), maxWidth), portrait: portrait, style: style,
+                        presets: presets, boardCount: boards.count)
     }
 }
 
